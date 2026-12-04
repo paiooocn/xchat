@@ -57,7 +57,11 @@ dart run tool/gen_memory_index.dart              # 已跑：MAP.yaml 刷新（15
 
 **下一步 / 遗留**
 
-- 未提交、未打标签、未推送；版本 **0.9.7+1**（含上一节「会话继承项目标签」）。
+- 已提交 `558020f`（feat(sidebar): v0.9.7 …），**按用户要求未打标签、未推送**；
+  版本 **0.9.7+1**（含上一节「会话继承项目标签」）。需发版时：
+  `git tag -a v0.9.7 -m "v0.9.7" 558020f && git push origin main v0.9.7`
+  （推 tag 会串行触发 android / linux-deb / windows 三个 build workflow 与
+  `publish-gitcode`；推 main 会触发 `sync-gitcode` 镜像）。
 - 会话 Tab 的 chips 仍是 `Wrap`（带「#」前缀），笔记 Tab 是固定高 32 的横向 ListView；
   本轮只对齐了**搜索框**样式（按需求），chip 行布局未统一。
 - 笔记 Tab 的搜索框本身就是基准，未动；若要两边彻底收干，可再抽一个
@@ -116,7 +120,8 @@ flutter test --no-pub test/sidebar_search_test.dart               # 已跑：8/8
 
 **下一步 / 遗留**
 
-- 未提交、未打标签、未 bump 版号（仍 `0.9.6+1`）。
+- 已随 `558020f` 提交（与 v0.9.7 侧栏 UI 修订同一提交），未打标签、未推送；
+  版号已抬到 **0.9.7+1**。
 - 继承**只影响筛选，不影响 badge 展示**（会话行只显自己的标签）——
   若以后要显示「来自项目的标签」，给 `_TagBadges` 加一个 inherited 集合 +
   区分样式即可，别改 `session.tags`。
