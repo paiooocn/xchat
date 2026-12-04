@@ -435,7 +435,7 @@ features:
     contracts:
       - "Project.systemPrompt 是项目级提示词，在项目编辑面板里写，新建会话页按开关并入"
       - "Project.memoryEnabled 是三态：null=从未设置（老项目，只有 .memory/ 目录存在才按已启用自愈）/ true / false（显式关掉，目录还在也不注入）"
-      - "Project.tags 与会话标签同一套筛选：侧栏项目行菜单「编辑标签」，badge/chip 点击即按标签过滤（sidebar_filter.dart 的纯函数）"
+      - "Project.tags 与会话标签同一套筛选：侧栏项目行菜单「编辑标签」，badge/chip 点击即按标签过滤（sidebar_filter.dart 的纯函数）；会话按**生效标签**匹配 = 自身标签 + 所属项目标签（`effectiveSessionTags`，继承只作用于筛选，不改写 session.tags / XML）"
 
   - id: project_memory
     title: "项目记忆索引（.memory/）"

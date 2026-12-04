@@ -4,12 +4,13 @@ import 'package:xchat/models/session.dart';
 import 'package:xchat/models/sidebar_filter.dart';
 
 Project _project({
+  String id = 'p1',
   String name = '',
   String description = '',
   List<String> tags = const <String>[],
 }) =>
     Project(
-      id: 'p1',
+      id: id,
       name: name,
       description: description,
       sandbox: '/tmp/p1',
@@ -105,6 +106,74 @@ void main() {
       expect(matchesTagFilter(project.tags, {'t-a'}), isTrue);
       expect(matchesTagFilter(project.tags, {'t-b'}), isFalse);
       expect(matchesTagFilter(project.tags, <String>{}), isTrue);
+    });
+  });
+
+  group('项目标签继承（只作用于筛选）', () {
+    final tags = projectTagIndex(<Project>[
+      _project(name: 'Alpha', tags: <String>['t-alpha', '  ']),
+      _project(id: 'p2', name: 'Beta', tags: <String>[]),
+    ]);
+
+    test('projectTagIndex 只收录有标签的项目', () {
+      expect(tags.keys, <String>['p1']);
+      expect(tags['p1'], <String>['t-alpha', '  ']);
+    });
+
+    test('归属项目的会话生效标签 = 自身 + 项目标签', () {
+      final session = _session(title: 'Inner', projectId: 'p1');
+      expect(
+        effectiveSessionTags(session, projectTags: tags),
+        <String>['t-alpha'],
+      );
+    });
+
+    test('自身标签在前、继承在后，且去重去空', () {
+      final session = _session(
+        title: 'Inner',
+        projectId: 'p1',
+        tags: <String>['own', 'T-ALPHA', '  '],
+      );
+      expect(
+        effectiveSessionTags(session, projectTags: tags),
+        <String>['own', 'T-ALPHA'],
+      );
+    });
+
+    test('不写回会话自身标签（自身标签不受影响）', () {
+      final session = _session(title: 'Inner', projectId: 'p1', tags: ['own']);
+      effectiveSessionTags(session, projectTags: tags);
+      effectiveSessionTags(session, projectTags: tags);
+      expect(session.tags, <String>['own']);
+    });
+
+    test('全局会话与未知项目：只有自身标签', () {
+      expect(
+        effectiveSessionTags(_session(title: 'G', tags: ['own']),
+            projectTags: tags),
+        <String>['own'],
+      );
+      expect(
+        effectiveSessionTags(
+            _session(title: 'X', projectId: 'gone', tags: ['own']),
+            projectTags: tags),
+        <String>['own'],
+      );
+      // Beta 没有标签 → 其会话没有可继承的标签。
+      expect(
+        effectiveSessionTags(
+            _session(title: 'Y', projectId: 'p2', tags: ['own']),
+            projectTags: tags),
+        <String>['own'],
+      );
+    });
+
+    test('标签模式按生效标签命中', () {
+      final inner = _session(title: 'Inner', projectId: 'p1');
+      const q = SidebarSearch(mode: SidebarSearchMode.tag, text: 't-alpha');
+      // 不传项目标签 = 旧语义（只看自身标签）。
+      expect(sessionMatchesSearch(inner, q), isFalse);
+      expect(sessionMatchesSearch(inner, q, projectTags: tags), isTrue);
     });
   });
 }

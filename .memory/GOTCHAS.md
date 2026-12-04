@@ -557,6 +557,11 @@ data for current backend (SkSL). Found stages: Vulkan
 - **标签筛选同时作用于项目与会话**：项目标签 `Project.tags`（XML `<tags>` 逗号分隔，
   `ProjectIndexEntry.tags` 缺省空 → 老项目无标签，**不需要 bump `CatalogIndex.version`**）。
   `allTags` 汇总会话 + 项目；点行上的 badge 或顶部 chip 都是 `onTagToggle`。
+- **会话按「生效标签」参与筛选**（`effectiveSessionTags`）：归属项目的会话继承项目标签，
+  所以选一个项目标签就能把它名下**自身无标签**的会话一起收敛出来。继承是**只读派生**：
+  不改 `session.tags`、不写 XML、会话行 badge 仍只显示自身标签；`_sessionList` 里
+  `projectTagIndex(projects)` 只收录**侧栏当前渲染的活动项目** —— 项目已归档 / XML 缺失 /
+  未同步时没有可继承的标签（与孤儿会话并进全局段同一口径）。
 - **标签筛选隐藏项目后，它的会话会变「孤儿」**：`buildOrphanProjectSessions` 的
   `projectIds` 传的是**当前渲染的项目**（`taggedProjects`），所以被标签筛掉的项目
   其会话会带 `folder_off_outlined` 出现在全局段（tooltip 已同步成「已删除 / 未同步 /
@@ -565,6 +570,17 @@ data for current backend (SkSL). Found stages: Vulkan
   路径 / 重新扫描 / 关闭目录）：`_externalMenuActions` / `_onExternalMenu` /
   `_askExternalPath` 都删了。外部区入口现在只在**笔记列表上方**（`NoteList`），
   且只剩「打开 md 文件 / 打开文件夹 /（已开目录时）重新扫描·关闭目录」。
+- **两处侧栏 Tab 的标签 chips 共用 `lib/ui/widgets/tag_filter_chip.dart` 的 `TagFilterChip`**：
+  选中态 = **蓝底（`TagFilterChip.selectedColor` = `0xFF1976D2`）+ 白字 + `showCheckmark: false`**，
+  不再靠全局 `chipTheme.selectedColor`（primary 14% 淡蓝）加对钩。改选中样式只改这一个
+  组件，别在 `home_page` / `note_list` 里各写一份（会漂移）。会话/项目行上的 badge
+  仍是 `_TagBadges`（自绘 Container，本来就没对钩）。
+- **会话搜索框的语法说明在弹框里，不在 hintText**：`_showSidebarSearchSyntax`（
+  `lib/ui/pages/home_page.dart`），入口是搜索框 `suffixIcon` 里的「?」按钮。
+  测试 Key：`sidebar-search-syntax`（按钮）/ `sidebar-search-syntax-dialog` / `sidebar-search-syntax-close`。
+  `suffixIcon` 放多个按钮要用 `Row(mainAxisSize: min)`，并给按钮挂 `_brandRowIconStyle`
+  （28×28）—— 默认 48px 的 IconButton 会把 `isDense` 输入框撑高。样式与笔记 Tab
+  搜索框对齐：`filled: true` + `fillColor: surfaceContainer` + `BorderSide.none`。
 - **widget test 的 `find.byType(TextField).first` 不再是欢迎页输入**：会话 Tab 顶部
   多了搜索框（`Key('sidebar-search')`），它排在欢迎页 `InputArea` 之前。测试请用
   `Key('welcome-input')` + `find.descendant`（见 `home_template_dialog_test.dart`）。

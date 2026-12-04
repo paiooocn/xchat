@@ -12,6 +12,7 @@ import 'package:xchat/data/session_repository.dart';
 import 'package:xchat/data/template_repository.dart';
 import 'package:xchat/state/app_state.dart';
 import 'package:xchat/ui/pages/home_page.dart';
+import 'package:xchat/ui/widgets/tag_filter_chip.dart';
 import 'helpers/test_theme.dart';
 
 Future<AppState> buildState() async {
@@ -31,8 +32,10 @@ Future<AppState> buildState() async {
 
   final alpha = await state.createProject(name: 'Alpha');
   final beta = await state.createProject(name: 'Beta');
+  final gamma = await state.createProject(name: 'Gamma');
   await state.setProjectTags(alpha.id, <String>['t-alpha']);
   await state.setProjectTags(beta.id, <String>['t-beta']);
+  await state.setProjectTags(gamma.id, <String>['t-gamma']);
 
   await state.createSession(
     title: 'GlobalOne',
@@ -48,6 +51,10 @@ Future<AppState> buildState() async {
     projectId: beta.id,
     tags: <String>['t-beta'],
   );
+  // 只有项目标签、自身无标签的会话（靠继承参与筛选）。
+  await state.createSession(title: 'PlainInGamma', projectId: gamma.id);
+  // 自身无标签的全局会话（任何标签筛选都该把它筛掉）。
+  await state.createSession(title: 'LooseOne');
   return state;
 }
 
@@ -168,5 +175,129 @@ void main() {
     // 新标签同时出现在筛选 chip 与项目行 badge 上。
     expect(find.widgetWithText(FilterChip, 't-new'), findsOneWidget);
     expect(find.text('t-new'), findsWidgets);
+  });
+
+  testWidgets('项目标签 chip 命中归属会话（自身无标签也留下）', (tester) async {
+    final state = (await tester.runAsync(buildState))!;
+    await pumpHome(tester, state);
+
+    await tester.tap(find.widgetWithText(FilterChip, 't-gamma'));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(ExpansionTile, 'Gamma'), findsOneWidget);
+    expect(find.widgetWithText(ExpansionTile, 'Alpha'), findsNothing);
+    // 无标签的全局会话被筛掉。
+    expect(find.widgetWithText(ListTile, 'LooseOne'), findsNothing);
+
+    // 展开项目：靠继承命中的会话仍在项目分组里（而不是变成孤儿）。
+    await tester.tap(find.widgetWithText(ExpansionTile, 'Gamma'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'PlainInGamma'), findsOneWidget);
+    expect(find.byIcon(Icons.folder_off_outlined), findsNothing);
+
+    // 继承不写回会话自身标签。
+    final plain = state.sessions.firstWhere((s) => s.title == 'PlainInGamma');
+    expect(plain.tags, isEmpty);
+  });
+
+  testWidgets('#项目标签 同样命中归属会话', (tester) async {
+    final state = (await tester.runAsync(buildState))!;
+    await pumpHome(tester, state);
+
+    await search(tester, '#t-gamma');
+    expect(find.widgetWithText(ExpansionTile, 'Gamma'), findsOneWidget);
+    expect(find.widgetWithText(ExpansionTile, 'Beta'), findsNothing);
+    expect(find.widgetWithText(ListTile, 'GlobalOne'), findsNothing);
+  });
+
+  testWidgets('搜索框样式与笔记 Tab 一致（填充式、无边框）', (tester) async {
+    final state = (await tester.runAsync(buildState))!;
+    await pumpHome(tester, state);
+
+    final decoration = tester
+        .widget<TextField>(find.byKey(const Key('sidebar-search')))
+        .decoration!;
+    expect(decoration.filled, isTrue);
+    final border = decoration.border! as OutlineInputBorder;
+    expect(border.borderSide.style, BorderStyle.none);
+    expect(border.borderRadius, const BorderRadius.all(Radius.circular(10)));
+    // 右侧依次是（有输入时的）清空按钮 + 搜索语法提示按钮。
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('sidebar-search')),
+        matching: find.byKey(const Key('sidebar-search-syntax')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('sidebar-search')),
+        matching: find.byIcon(Icons.close),
+      ),
+      findsNothing,
+    );
+
+    await search(tester, '#t-gamma');
+    final clear = find.descendant(
+      of: find.byKey(const Key('sidebar-search')),
+      matching: find.byIcon(Icons.close),
+    );
+    expect(clear, findsOneWidget);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('sidebar-search'))).controller!.text,
+      isEmpty,
+    );
+    expect(find.widgetWithText(ExpansionTile, 'Alpha'), findsOneWidget);
+  });
+
+  testWidgets('搜索语法：图标按钮弹框，看完关闭', (tester) async {
+    final state = (await tester.runAsync(buildState))!;
+    await pumpHome(tester, state);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const Key('sidebar-search')),
+        matching: find.byKey(const Key('sidebar-search-syntax')),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final dialog = find.byKey(const Key('sidebar-search-syntax-dialog'));
+    expect(dialog, findsOneWidget);
+    expect(find.text('会话搜索语法'), findsOneWidget);
+    expect(find.text('文本'), findsOneWidget);
+    expect(find.text(r'$文本'), findsOneWidget);
+    expect(find.text('#文本'), findsOneWidget);
+    // 说明里带上刚做的继承规则。
+    expect(find.textContaining('继承项目标签'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('sidebar-search-syntax-close')));
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+  });
+
+  testWidgets('标签选中：无对钩，换成蓝色填充', (tester) async {
+    final state = (await tester.runAsync(buildState))!;
+    await pumpHome(tester, state);
+
+    final chip = find.widgetWithText(FilterChip, 't-gamma');
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+
+    final selected = tester.widget<FilterChip>(chip);
+    expect(selected.selected, isTrue);
+    expect(selected.showCheckmark, isFalse);
+    expect(selected.selectedColor, TagFilterChip.selectedColor);
+    expect(
+      find.descendant(of: chip, matching: find.byIcon(Icons.check)),
+      findsNothing,
+    );
+    // 仍然是有效的筛选（再点一次取消）。
+    expect(find.widgetWithText(ExpansionTile, 'Alpha'), findsNothing);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ExpansionTile, 'Alpha'), findsOneWidget);
   });
 }

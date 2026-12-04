@@ -41,6 +41,7 @@ import '../widgets/project_dialog.dart';
 import '../widgets/session_info_dialog.dart';
 import '../widgets/task_session_view.dart';
 import '../widgets/system_prompt_config.dart';
+import '../widgets/tag_filter_chip.dart';
 import '../widgets/thinking_block.dart';
 import '../widgets/tool_call_block.dart';
 import '../widgets/note_list.dart';
@@ -1562,6 +1563,69 @@ class _MobileChatPageState extends State<_MobileChatPage> {
 /// Left sidebar: global (standalone) sessions on top, then each project with
 /// its own sessions nested underneath — so project sessions never mix into the
 /// global list and are visually tied to their project.
+/// 侧栏会话搜索框右侧的「?」按钮弹出的**搜索语法**说明框。
+///
+/// 语法原来写在输入框 hintText 里（`搜索：文本=项目 · $=全局会话 · #=标签`），
+/// 288px 的侧栏放不下，现在换成图标按钮 + 弹框。
+Future<void> _showSidebarSearchSyntax(BuildContext context) {
+  return showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      key: const Key('sidebar-search-syntax-dialog'),
+      title: const Text('会话搜索语法'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _syntaxRow(context, '文本', '搜项目（名称 / 说明）'),
+              _syntaxRow(context, r'$文本', '搜全局会话（标题）'),
+              _syntaxRow(context, '#文本', '搜标签（项目 + 会话；归属项目的会话' '继承项目标签）'),
+              Text(
+                '标签 chips 与 #文本 同时生效（取交集）：点 chip 选中 / 取消，可多选；'
+                '清空输入框即退出搜索。',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        FilledButton(
+          key: const Key('sidebar-search-syntax-close'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('知道了'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// 语法说明框里的一行：`语法` + 含义。
+Widget _syntaxRow(BuildContext context, String syntax, String meaning) {
+  final theme = Theme.of(context);
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(syntax, style: theme.textTheme.labelLarge),
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: Text(meaning, style: theme.textTheme.bodyMedium)),
+      ],
+    ),
+  );
+}
+
 /// Left sidebar: brand + navigation on top, then global (standalone) sessions
 /// and each project with its own sessions nested underneath — so project
 /// sessions never mix into the global list and are visually tied to their
@@ -1739,7 +1803,12 @@ class _Sidebar extends StatelessWidget {
       return true;
     }
 
-    final taggedSessions = sessions.where((s) => tagOk(s.tags)).toList();
+    // 归属项目的会话**继承项目标签**参与筛选（会话自己的标签不被改写，
+    // 落盘的 <tags> 仍是自身标签）。
+    final projectTags = projectTagIndex(projects);
+    final taggedSessions = sessions
+        .where((s) => tagOk(effectiveSessionTags(s, projectTags: projectTags)))
+        .toList();
     final taggedProjects = projects.where((p) => tagOk(p.tags)).toList();
 
     // 「所属项目条目缺失」的会话：带 project id，但侧栏里没有这个项目分组
@@ -1785,23 +1854,48 @@ class _Sidebar extends StatelessWidget {
       // Keep the trailing rows clear of the floating「新建会话」button.
       padding: EdgeInsets.only(bottom: bottomInset),
       children: [
-        // ---- 搜索 ----------------------------------------------------
+        // ---- 搜索（样式与笔记 Tab 的搜索框一致：填充式圆角、无边框）----
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
           child: TextField(
             key: const Key('sidebar-search'),
             controller: searchController,
             onChanged: (_) => onSearchChanged(),
             textInputAction: TextInputAction.search,
+            style: theme.textTheme.bodyMedium,
             decoration: InputDecoration(
-              hintText: r'搜索：文本=项目 · $=全局会话 · #=标签',
-              prefixIcon: const Icon(Icons.search, size: 18),
               isDense: true,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              hintText: '搜索项目 / 会话 / 标签',
+              prefixIcon: const Icon(Icons.search, size: 18),
+              // 右侧：有输入时先给一个清空键，再是「搜索语法」提示按钮。
+              suffixIcon: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (searchController.text.isNotEmpty)
+                    IconButton(
+                      tooltip: '清空搜索',
+                      style: _brandRowIconStyle,
+                      icon: const Icon(Icons.close),
+                      onPressed: () {
+                        searchController.clear();
+                        onSearchChanged();
+                      },
+                    ),
+                  IconButton(
+                    key: const Key('sidebar-search-syntax'),
+                    tooltip: '搜索语法',
+                    style: _brandRowIconStyle,
+                    icon: const Icon(Icons.help_outline),
+                    onPressed: () => _showSidebarSearchSyntax(context),
+                  ),
+                ],
+              ),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide.none,
               ),
+              filled: true,
+              fillColor: scheme.surfaceContainer,
             ),
           ),
         ),
@@ -1816,12 +1910,9 @@ class _Sidebar extends StatelessWidget {
               children: [
                 Text('#', style: theme.textTheme.labelSmall),
                 for (final tag in allTags)
-                  FilterChip(
-                    label: Text(tag, style: theme.textTheme.labelSmall),
+                  TagFilterChip(
+                    label: tag,
                     selected: tagFilter.contains(tag),
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize:
-                        MaterialTapTargetSize.shrinkWrap,
                     onSelected: (_) => onTagToggle(tag),
                   ),
               ],

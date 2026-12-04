@@ -5,42 +5,42 @@
 #
 # 生成方式: dart run tool/gen_memory_index.dart
 meta:
-  generated_at: "2026-11-26 15:23"
-  git_sha: "e8f13af"
+  generated_at: "2026-12-04 11:04"
+  git_sha: "b67f203"
   generator: "tool/gen_memory_index.dart"
   module_count: 15
-  file_count: 155
-  line_count: 42617
+  file_count: 156
+  line_count: 43264
 
 modules:
   - id: "agent"
     path: "lib/agent"
-    lines: 712
+    lines: 747
     deps: ["core", "data", "llm", "models", "pkg.llm_api"]
     files:
       - path: "lib/agent/agent_engine.dart"
-        lines: 610
+        lines: 645
         symbols: ["AgentEngine"]
       - path: "lib/agent/agent_events.dart"
         lines: 102
         symbols: ["AgentEvent", "AgentRoundStarted", "AgentReasoningDelta", "AgentContentDelta", "AgentToolCallStarted", "AgentToolCallArgumentsDelta", "AgentToolResult", "AgentAssistantCompleted", "AgentContinueDecision", "AgentUsageUpdated", "AgentError", "AgentFinished", "AgentStopped"]
   - id: "agent.tools"
     path: "lib/agent/tools"
-    lines: 3025
+    lines: 3450
     deps: ["core", "models", "pkg.llm_api"]
     files:
       - path: "lib/agent/tools/browser_session.dart"
         lines: 264
         symbols: ["BrowserPage", "BrowserSession"]
       - path: "lib/agent/tools/builtin_tools.dart"
-        lines: 862
+        lines: 1152
         symbols: ["BuiltinTools", "WebSearchOutcome"]
       - path: "lib/agent/tools/file_ops.dart"
-        lines: 266
-        symbols: ["globToRegExp"]
+        lines: 386
+        symbols: ["batchReport", "sandboxLabel", "globToRegExp"]
       - path: "lib/agent/tools/image_attach.dart"
-        lines: 125
-        symbols: ["toolImagePath", "ImageAttachResult", "ToolImageAttachment"]
+        lines: 140
+        symbols: ["toolImagePaths", "ImageAttachResult", "ToolImageAttachment"]
       - path: "lib/agent/tools/path_guard.dart"
         lines: 53
         symbols: ["SandboxViolation", "PathGuard"]
@@ -212,7 +212,7 @@ modules:
         lines: 77
   - id: "models"
     path: "lib/models"
-    lines: 5109
+    lines: 5151
     deps: ["core"]
     files:
       - path: "lib/models/agent_mode.dart"
@@ -289,8 +289,8 @@ modules:
         doc: "Shell command policy: maps a command string to an approval level, or marks"
         symbols: ["ShellMatch", "ShellClassification", "isCleanupDeleteTask", "splitShellSegments"]
       - path: "lib/models/sidebar_filter.dart"
-        lines: 84
-        symbols: ["SidebarSearchMode", "SidebarSearch", "parseSidebarSearch", "projectMatchesSearch", "sessionMatchesSearch", "matchesTagQuery"]
+        lines: 126
+        symbols: ["SidebarSearchMode", "SidebarSearch", "parseSidebarSearch", "projectMatchesSearch", "matchesTagQuery"]
       - path: "lib/models/sync_item.dart"
         lines: 154
         symbols: ["SyncItemKind", "SyncItemSummary", "SyncItemPayload", "SyncImportOutcome", "SyncReport"]
@@ -302,7 +302,7 @@ modules:
         symbols: ["TokenUsage"]
   - id: "pkg.llm_api"
     path: "packages/llm_api/lib"
-    lines: 5586
+    lines: 5597
     deps: []
     files:
       - path: "packages/llm_api/lib/llm_api.dart"
@@ -316,7 +316,7 @@ modules:
         doc: "Multi-turn conversation with an automatic tool-calling loop."
         symbols: ["ChatSession"]
       - path: "packages/llm_api/lib/src/agent/tool_registry.dart"
-        lines: 203
+        lines: 214
         doc: "Tool abstraction and dispatch."
         symbols: ["LlmTool", "FunctionTool", "ToolRegistry"]
       - path: "packages/llm_api/lib/src/core/aggregator.dart"
@@ -442,7 +442,7 @@ modules:
         symbols: ["ApprovalRequest", "ApprovalCenter"]
   - id: "ui.pages"
     path: "lib/ui/pages"
-    lines: 12466
+    lines: 12557
     deps: ["agent.tools", "app", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.theme", "ui.widgets", "util"]
     files:
       - path: "lib/ui/pages/archive_page.dart"
@@ -458,7 +458,7 @@ modules:
         lines: 219
         symbols: ["showFontTestDialog", "FontTestPanel"]
       - path: "lib/ui/pages/home_page.dart"
-        lines: 3825
+        lines: 3916
         symbols: ["HomePage", "SessionChatPanel"]
       - path: "lib/ui/pages/notes_panel.dart"
         lines: 1174
@@ -510,7 +510,7 @@ modules:
         symbols: ["AppTheme"]
   - id: "ui.widgets"
     path: "lib/ui/widgets"
-    lines: 6419
+    lines: 6462
     deps: ["core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.pages", "ui.theme", "util"]
     files:
       - path: "lib/ui/widgets/brand_mark.dart"
@@ -550,7 +550,7 @@ modules:
         lines: 154
         symbols: ["NoteFolderDialog", "NoteFolderRenameDialog"]
       - path: "lib/ui/widgets/note_list.dart"
-        lines: 772
+        lines: 771
         symbols: ["NoteList"]
       - path: "lib/ui/widgets/project_dialog.dart"
         lines: 215
@@ -567,6 +567,9 @@ modules:
       - path: "lib/ui/widgets/system_prompt_config.dart"
         lines: 282
         symbols: ["SystemPromptConfig", "ExpertiseBadges", "ExpertiseBadge"]
+      - path: "lib/ui/widgets/tag_filter_chip.dart"
+        lines: 44
+        symbols: ["TagFilterChip"]
       - path: "lib/ui/widgets/task_session_view.dart"
         lines: 858
         symbols: ["TaskListView", "TaskChatHeader", "showTaskImportDialog", "AutoRunOptions"]
@@ -741,11 +744,11 @@ tests:
     lines: 173
     cases: 17
   - path: "test/sidebar_filter_test.dart"
-    lines: 111
-    cases: 10
+    lines: 180
+    cases: 16
   - path: "test/sidebar_search_test.dart"
-    lines: 173
-    cases: 6
+    lines: 304
+    cases: 11
   - path: "test/sidebar_tab_test.dart"
     lines: 138
     cases: 6
@@ -770,6 +773,9 @@ tests:
   - path: "test/template_max_tokens_test.dart"
     lines: 124
     cases: 4
+  - path: "test/tool_batch_test.dart"
+    lines: 248
+    cases: 19
   - path: "test/usage_badge_test.dart"
     lines: 203
     cases: 14

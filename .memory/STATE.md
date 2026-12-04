@@ -1,5 +1,130 @@
 # STATE — 进度交接
 
+## 2026-11-26 · **v0.9.7 修订**：侧栏会话搜索框改样式 + 标签 chip 蓝底无对钩 + 搜索语法弹框
+
+**需求**（用户）
+
+1. 边栏会话 Tab 的搜索框样式改用边栏笔记 Tab 的搜索框样式。
+2. 标签选中不加「对钩」图标，改成蓝色背景。
+3. 搜索语法：在搜索框栏右侧加一个提示图标按钮，点击弹窗显示语法。
+
+**做了什么**
+
+- **搜索框**（`lib/ui/pages/home_page.dart` `_Sidebar._sessionList`）—— 照搬
+  `note_list.dart` 的那一套：padding `(10,6,10,4)`、`style: bodyMedium`、`isDense`、
+  `filled: true` + `fillColor: scheme.surfaceContainer`、`OutlineInputBorder(10)`
+  + `BorderSide.none`（原来是描边框 + 手写 contentPadding）。hintText 从
+  `搜索：文本=项目 · $=全局会话 · #=标签` 缩短为 `搜索项目 / 会话 / 标签`。
+- **suffixIcon**（`Row(mainAxisSize: min)`）：①有输入时的清空键（`Icons.close`，
+  `searchController.clear()` + `onSearchChanged()`）；②「?」语法按钮
+  （`Icons.help_outline`，Key `sidebar-search-syntax`）。两个按钮都用
+  `_brandRowIconStyle`（28×28）—— 默认 48px IconButton 会把 isDense 输入框撑高。
+- **语法弹框**：新增 `_showSidebarSearchSyntax(context)` + `_syntaxRow(context, 语法, 含义)`；
+  AlertDialog（Key `sidebar-search-syntax-dialog`）三行 `文本` / `$文本` / `#文本`
+  + 一行「标签 chips 与 `#文本` 取交集」说明，关闭按钮 Key `sidebar-search-syntax-close`；
+  `ConstrainedBox(maxWidth: 360)` 防窄屏溢出。
+- **标签 chip 选中态**：新增 `lib/ui/widgets/tag_filter_chip.dart` 的 `TagFilterChip`
+  （`FilterChip` + `showCheckmark: false` + `selectedColor = Color(0xFF1976D2)` 蓝底
+  + 选中白字 + 选中时描边同蓝）；**会话 Tab 与笔记 Tab 的筛选 chips 都改用它**
+  （原来靠全局 chipTheme 的 primary 14% 淡蓝 + 默认对钩）。会话/项目行上的
+  `_TagBadges` badge 不变。筛选语义零改动（仍 `onTagToggle`）。
+- **版号**：`dist/bump_version.sh -z 1 -c` → **0.9.7+1**（`pubspec.yaml` +
+  `lib/core/app_version.dart`）。
+
+**改了哪些文件**
+
+- 新增：`lib/ui/widgets/tag_filter_chip.dart`
+- 改：`lib/ui/pages/home_page.dart`（搜索框 + suffixIcon + `_showSidebarSearchSyntax`
+  / `_syntaxRow` + chips 换组件）、`lib/ui/widgets/note_list.dart`（chips 换组件 + import）、
+  `FEATURES.md`（§7「标签」/「搜索/筛选」两行）、`pubspec.yaml`、`lib/core/app_version.dart`、`.memory/*`
+- 测试：`test/sidebar_search_test.dart` 新增 3 例（填充式无边框 + 清空键出现/生效；
+  语法弹框打开→三行都在→关闭；chip 选中无对钩 + `selectedColor` 蓝 + 再点取消筛选）
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test                  # 已跑：No issues found
+flutter test --no-pub                              # 已跑：565 passed, 1 skipped
+dart run tool/gen_memory_index.dart              # 已跑：MAP.yaml 刷新（156 文件）
+```
+
+- 重点用例（本轮已单独跑）：`test/sidebar_search_test.dart` 11/11；
+  `test/app_version_test.dart + sidebar_tab_test + note_folder_test + mobile_home_test + home_flow_test` 21/21。
+
+- 真机要点：①会话 Tab 搜索框外观与笔记 Tab 一致（浅灰填充、无描边）；②输入内容后
+  右侧出现 ×，点它清空并恢复完整列表；③点右侧 ? 弹出「会话搜索语法」；
+  ④点标签 chip 选中后是**蓝底白字、没对钩**（会话 Tab 与笔记 Tab 都是）。
+
+**下一步 / 遗留**
+
+- 未提交、未打标签、未推送；版本 **0.9.7+1**（含上一节「会话继承项目标签」）。
+- 会话 Tab 的 chips 仍是 `Wrap`（带「#」前缀），笔记 Tab 是固定高 32 的横向 ListView；
+  本轮只对齐了**搜索框**样式（按需求），chip 行布局未统一。
+- 笔记 Tab 的搜索框本身就是基准，未动；若要两边彻底收干，可再抽一个
+  `SidebarSearchField` 组件（本轮不做，避免动笔记区）。
+
+## 2026-11-26 · 按标签筛选：归属项目的会话继承项目标签
+
+**需求**（用户）
+
+侧栏「按标签筛选」要调整：**归属项目的会话要继承项目标签**，**自身标签不受影响**
+（选中标签 / `#标签` 时，项目打了标签、会话自己没打标签的也能被筛出来；
+但不要把项目标签并进会话自己的标签）。
+
+**做了什么**
+
+- `lib/models/sidebar_filter.dart`（匹配的唯一出处，仍是纯函数）：
+  - `projectTagIndex(projects)` → 「项目 id → 项目标签」查表，**只收录有标签的项目**。
+  - `effectiveSessionTags(session, projectTags:)` → 生效标签 = 自身标签（在前）
+    + 所属项目标签（在后）；去空、大小写不敏感去重；无项目 / 项目不在表里 →
+    直接返回 `session.tags`（**不复制、不修改**）。
+  - `sessionMatchesSearch(session, q, {projectTags})` 的 tag 分支改按生效标签匹配
+    （`globalSession` 分支恒要求 `projectId.isEmpty`，与继承无关）。
+  - `matchesTagFilter` / `matchesTagQuery` 语义不动（它们只吃一个标签列表）。
+- `lib/ui/pages/home_page.dart` `_sessionList`：`sessions.where((s) => tagOk(s.tags))`
+  → `tagOk(effectiveSessionTags(s, projectTags: projectTags))`（`projectTags` 每帧
+  由 `projects` 建一次）。`taggedProjects`、`allTags` chip 全集、orphan 判定、
+  会话/项目行的 badge 展示均**未动**（chip 集本来就含项目标签）。
+- **零数据/存储改动**：`Session.tags`、`<tags>` XML、`SessionIndexEntry.tags`、
+  「编辑标签」对话框都还是会话自己的标签；不需 bump `CatalogIndex.version`。
+
+**改了哪些文件**
+
+- 改：`lib/models/sidebar_filter.dart`、`lib/ui/pages/home_page.dart`、
+  `FEATURES.md`（§7「标签」/「搜索/筛选」两行）、`.memory/*`
+- 测试：`test/sidebar_filter_test.dart`（新增 group「项目标签继承」6 例：
+  查表只收有标签项目、生效标签拼接、自身在前 + 去重去空、**不写回 session.tags**、
+  全局/未知/无标签项目只有自身标签、tag 模式按生效标签命中）；
+  `test/sidebar_search_test.dart`（buildState 加 Gamma+t-gamma / 无标签会话
+  PlainInGamma / 无标签全局会话 LooseOne；新增 2 例 widget 测试：点项目标签 chip
+  后归属会话仍在项目分组里（不是孤儿图标）、全局无标签会话被筛掉、
+  `#t-gamma` 同效；原 6 例不断言）
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib/models/sidebar_filter.dart lib/ui/pages/home_page.dart \
+    test/sidebar_filter_test.dart test/sidebar_search_test.dart   # 已跑：No issues
+flutter test --no-pub test/sidebar_filter_test.dart               # 已跑：16/16
+flutter test --no-pub test/sidebar_search_test.dart               # 已跑：8/8
+```
+
+- 真机要点：①给项目打标签 → 其下「自身无标签」的会话在选中该标签 chip /
+  输入 `#标签` 时仍留在项目分组里；②展开项目能看到它们，且**没有**
+  `folder_off_outlined` 孤儿图标；③会话行「编辑标签」里**看不到**项目标签，
+  落盘的 `<tags>` 不变；④无标签的全局会话会被任何标签筛选收敛掉。
+
+**下一步 / 遗留**
+
+- 未提交、未打标签、未 bump 版号（仍 `0.9.6+1`）。
+- 继承**只影响筛选，不影响 badge 展示**（会话行只显自己的标签）——
+  若以后要显示「来自项目的标签」，给 `_TagBadges` 加一个 inherited 集合 +
+  区分样式即可，别改 `session.tags`。
+- 继承只取**侧栏当前渲染的活动项目**（`_Sidebar.projects` = `state.projects`）：
+  项目已归档 / XML 缺失 / 未同步过来的会话没有可继承标签（与「并进全局段的孤儿」
+  同一口径，刻意保持一致）。
+- 笔记标签筛选（`NoteList` 自己的 `_tagFilter`）与会话无关，本轮未动。
+
 ## 2026-11-26 · 文件类工具批量化 + 修「20K 以上大文件读不全」
 
 **需求**（用户）

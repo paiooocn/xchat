@@ -9,6 +9,7 @@ import '../../state/app_state.dart';
 import '../widgets/confirm_dialog.dart';
 import 'note_editor.dart';
 import 'note_folder_dialog.dart';
+import 'tag_filter_chip.dart';
 
 /// 左栏「笔记」Tab 的列表：搜索 + 置顶 + 收纳箱（可折叠）+ 笔记 + 标签筛选 + 归档。
 ///
@@ -307,11 +308,9 @@ class _NoteListState extends State<NoteList> {
                 for (final tag in tags)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: FilterChip(
-                      label: Text(tag, style: theme.textTheme.labelSmall),
+                    child: TagFilterChip(
+                      label: tag,
                       selected: _tagFilter == tag,
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       onSelected: (selected) =>
                           setState(() => _tagFilter = selected ? tag : null),
                     ),

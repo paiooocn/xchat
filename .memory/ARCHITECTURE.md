@@ -216,7 +216,14 @@ UI 发消息
 30. **侧栏会话列表的搜索 / 筛选是纯函数**（`lib/models/sidebar_filter.dart`）：
    `文本`=搜项目（名称/说明）、`$文本`=搜全局会话（标题）、`#文本`=搜标签；
    标签 chips 与 `#标签` **同时作用于项目与会话**（项目标签是 `Project.tags`，
-   与会话同一套筛选）。匹配逻辑别在 widget 里现算，新增模式去 model 里加并配单测。
+   与会话同一套筛选）。会话一律按**生效标签**匹配（`effectiveSessionTags` =
+   自身标签 + 所属项目标签，查表由 `projectTagIndex(projects)` 一次构建）：
+   归属项目的会话**继承项目标签**参与筛选，但**继承只在这一层** ——
+   `session.tags` / 落盘的 `<tags>` / 会话行的 badge 都仍是自身标签，别把继承
+   结果回写会话。匹配逻辑别在 widget 里现算，新增模式去 model 里加并配单测。
+   侧栏两个 Tab 的标签 chips 共用 `lib/ui/widgets/tag_filter_chip.dart` 的
+   `TagFilterChip`（选中 = 蓝底白字、**无对钩**）；会话搜索框与笔记搜索框同款式
+   （filled + 无边框），语法说明不在 hintText 而在搜索框右侧「?」按钮的弹框里。
    「更多」菜单里**不再有**外部 md 入口（外部区只在笔记列表上方）。
 31. **模板系统提示词的有效值在保存时解析，专长组合只认 sort**：`SessionTemplate.promptMode`
    为 `text` 时 `systemPrompt` = 手动文本；为 `expertise` 时由
