@@ -106,6 +106,34 @@ class SessionController extends ChangeNotifier {
   Session? get session => _session;
   bool get isRunning => _running;
 
+  // ------------------------------------------------- 资源视图（产出文件）
+
+  /// 上次扫盘得到的产出文件数；`null` = 还没扫过。
+  ///
+  /// 顶栏「资源 n」胶囊读它（`build` 里绝不同步遍历目录），扫描由界面在
+  /// 帧后异步发起并回填。
+  int? producedFileCount;
+
+  /// 资源视图请求（会话「更多操作 → 产出文件」置位，面板消费后清零）。
+  ///
+  /// 视图本身归 `_SessionChatPanelState` 持有：这里只是一个一次性请求，
+  /// 让「还没打开的那个会话面板」在挂载时也能进入资源视图。
+  bool filesViewRequested = false;
+
+  /// 回填产出文件数（变化时才通知，避免无谓重建）。
+  void setProducedFileCount(int count) {
+    if (producedFileCount == count) return;
+    producedFileCount = count;
+    notifyListeners();
+  }
+
+  void requestFilesView() {
+    filesViewRequested = true;
+    notifyListeners();
+  }
+
+  void clearFilesViewRequest() => filesViewRequested = false;
+
   /// The task item whose turn is currently streaming (see [_running]).
   String? get runningTaskId => _runningTaskId;
 

@@ -9,7 +9,7 @@ import 'shell_policy.dart';
 import 'shell_exec.dart';
 
 /// Preset desktop window sizes (`宽x高`), applied on the next launch.
-const kWindowSizes = <String>['1280x720', '1280x850', '1280x960'];
+const kWindowSizes = <String>['1280x720', '1280x850', '1440x960'];
 
 /// Default window size (matches the native runner default).
 const kDefaultWindowSize = '1280x720';

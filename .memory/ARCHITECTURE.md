@@ -244,3 +244,38 @@ UI 发消息
    `composeExpertisePrompt(ids)`，provider/model/thinking/effort 取控件值，其余
    params/tools/预算取全局默认）。默认模板 / 模板下拉已从欢迎页移除（模板仍走
    模板页与创建向导）；`ModelPicker` / `ReasoningToggles` 由聊天面板与首页共用。
+33. **会话产出文件：只走 `SandboxRepository`（只读），分类只走
+   `models/sandbox_file.dart`**：「资源查看器」是 `SessionChatPanel` 的**第二个视图**
+   （对话 ⇄ 资源），不新增路由、不新增侧栏 Tab（不变量 16/20 不变）。一期**只读**：
+   `SandboxRepository` 只有 `scan` / `readTextPreview`，**不许加 delete / rename /
+   move / 新建**（P5）。数据**只扫盘**——不写会话 XML、不进 `index.json`、不 bump
+   `CatalogIndex.version`，所以**没有「按轮次分组」**，预览栏元数据只给磁盘 stat
+   拿得到的字段。按扩展名分 8 类只在 `classifySandboxFile` 一处（widget 里不许现算），
+   搜索 / 排序 / 分组同为纯函数；`sortSandboxFiles` 用原始下标兜底保证**稳定**
+   （`List.sort` 本身不稳定），缺 mtime 的项恒排末尾（不编假时间）。扫描阈值
+   `kSandboxScanMaxDepth = 4` / `kSandboxScanMaxFiles = 2000` **故意大于**外部 md 扫描的
+   3/800（纪律相同：只 stat、`followLinks: false`、跳过 `.` 开头与
+   `__pycache__`/`node_modules`/`build`/`dist`、单子目录失败只跳过、回 `truncated`）；
+   `<sandbox>/attachments/` 默认排除，由 `scan(includeAttachments:)` 放行（P7）。
+   顶栏「资源 n」只读 `SessionController.producedFileCount` 缓存，**绝不在 build 里
+   扫盘**；扫不出来（无目录 / 不可读）必须回**真实错误文案**，不许退化成
+   「还没有产出文件」。
+   舞台渲染只有一个出处 `lib/ui/widgets/file_preview_stage.dart`：图片 `Image.file` +
+   `InteractiveViewer(1–6)`、Markdown **必须** `markdownView()`、文本/代码/CSV 走
+   `SandboxRepository.readTextPreview`（上限 `kMaxTextAttachmentChars`）、Office 走
+   `extractOfficeText`、**视频/音频走已有的 `webview_all`**（`WebViewSession.create` +
+   `loadRequest(file://)`，不引 `video_player`/`audioplayers`/`media_kit`），引擎缺失一律
+   退化成提示卡而不是抛错；预览**外壳**只在 `_FilesOverlayState._overlayShell` 一处决定
+   （默认 = 居中弹窗 ≤1240×900；`_maximized`（头栏 ⤢ / 键盘 `F`）或
+   窗口 <760×520 = 整屏），别在调用点各挑一种 Dialog；Linux 还要靠
+   `linux/runner/my_application.cc` 否决宿主窗口全屏（HTML5 视频的全屏按钮
+   会把整个应用甩进全屏，见 GOTCHAS §39）；
+   舞台正文（md / 文本 / Office）**必须** `ConstrainedBox + SingleChildScrollView`
+   包着（弹窗给的是有界高度，裸 `markdownView()` 会 RenderFlex 溢出）；
+   音频/视频的「外部打开」**恒走** `openWithSystemDefault`（`SandboxFile.isMedia`
+   是唯一判据），不许用 `editorCommand` 开媒体；
+   **Linux 的 WebKitGTK 是会 `abort()` 掉整个进程的外部风险**
+   （GBM EGL 起不来），所以 `linux/runner/main.cc` 启动时设 `WEBKIT_*` 开关绕开，
+   舞台再加硬崩探针 `kMediaWebViewProbeKey`（键 `files_media_webview_probe`）兜底：
+   残留位 ⇒ 只给提示卡 +「重试内置播放」，见 GOTCHAS §39；
+   新增类型去分类表加，别在 widget 里加分支。

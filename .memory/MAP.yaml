@@ -5,12 +5,12 @@
 #
 # 生成方式: dart run tool/gen_memory_index.dart
 meta:
-  generated_at: "2026-12-04 11:04"
-  git_sha: "b67f203"
+  generated_at: "2026-12-10 11:12"
+  git_sha: "ce372a1"
   generator: "tool/gen_memory_index.dart"
   module_count: 15
-  file_count: 156
-  line_count: 43264
+  file_count: 160
+  line_count: 46524
 
 modules:
   - id: "agent"
@@ -116,7 +116,7 @@ modules:
         symbols: ["applyWindowSize"]
   - id: "data"
     path: "lib/data"
-    lines: 1988
+    lines: 2216
     deps: ["core", "data.xml", "models"]
     files:
       - path: "lib/data/atomic_file.dart"
@@ -155,6 +155,9 @@ modules:
       - path: "lib/data/project_repository.dart"
         lines: 57
         symbols: ["ProjectRepository"]
+      - path: "lib/data/sandbox_repository.dart"
+        lines: 228
+        symbols: ["SandboxScan", "SandboxTextPreview", "SandboxRepository"]
       - path: "lib/data/session_repository.dart"
         lines: 93
         symbols: ["SessionRepository"]
@@ -212,7 +215,7 @@ modules:
         lines: 77
   - id: "models"
     path: "lib/models"
-    lines: 5151
+    lines: 5432
     deps: ["core"]
     files:
       - path: "lib/models/agent_mode.dart"
@@ -265,6 +268,10 @@ modules:
       - path: "lib/models/proxy_config.dart"
         lines: 121
         symbols: ["ProxyConfig", "proxyHostPort", "buildProxiedHttpClient"]
+      - path: "lib/models/sandbox_file.dart"
+        lines: 281
+        doc: "会话 sandbox 里的一个产出文件（浏览用的元数据，不含正文）。"
+        symbols: ["SandboxFileKind", "sandboxFileExtension", "classifySandboxFile", "SandboxFileSortBy", "SandboxFileGroupBy", "SandboxFile", "formatSandboxBytes", "sandboxFileMatchesQuery", "SandboxFileGroup", "sandboxKindCounts"]
       - path: "lib/models/search_engine_config.dart"
         lines: 187
         symbols: ["SearchEngineConfig"]
@@ -420,29 +427,29 @@ modules:
         symbols: ["TransportRequest", "TransportResponse", "HttpTransport"]
   - id: "session"
     path: "lib/session"
-    lines: 645
+    lines: 673
     deps: ["agent", "core", "data", "models"]
     files:
       - path: "lib/session/session_controller.dart"
-        lines: 540
+        lines: 568
         symbols: ["SessionController"]
       - path: "lib/session/session_ops.dart"
         lines: 105
         symbols: ["SessionOps"]
   - id: "state"
     path: "lib/state"
-    lines: 1493
+    lines: 1499
     deps: ["core", "data", "llm", "models", "pkg.llm_api", "session"]
     files:
       - path: "lib/state/app_state.dart"
-        lines: 1390
+        lines: 1396
         symbols: ["AppState"]
       - path: "lib/state/approval_center.dart"
         lines: 103
         symbols: ["ApprovalRequest", "ApprovalCenter"]
   - id: "ui.pages"
     path: "lib/ui/pages"
-    lines: 12557
+    lines: 12715
     deps: ["agent.tools", "app", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.theme", "ui.widgets", "util"]
     files:
       - path: "lib/ui/pages/archive_page.dart"
@@ -458,7 +465,7 @@ modules:
         lines: 219
         symbols: ["showFontTestDialog", "FontTestPanel"]
       - path: "lib/ui/pages/home_page.dart"
-        lines: 3916
+        lines: 4074
         symbols: ["HomePage", "SessionChatPanel"]
       - path: "lib/ui/pages/notes_panel.dart"
         lines: 1174
@@ -510,7 +517,7 @@ modules:
         symbols: ["AppTheme"]
   - id: "ui.widgets"
     path: "lib/ui/widgets"
-    lines: 6462
+    lines: 8997
     deps: ["core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.pages", "ui.theme", "util"]
     files:
       - path: "lib/ui/widgets/brand_mark.dart"
@@ -522,6 +529,9 @@ modules:
       - path: "lib/ui/widgets/file_drop_zone.dart"
         lines: 111
         symbols: ["FileDropZone"]
+      - path: "lib/ui/widgets/file_preview_stage.dart"
+        lines: 629
+        symbols: ["fileKindIcon", "formatSandboxModified", "FilePreviewStage", "ImagePreview", "MediaPreview", "StageTone"]
       - path: "lib/ui/widgets/input_area.dart"
         lines: 617
         symbols: ["InputArea", "InputAreaState", "ToolbarPill"]
@@ -558,6 +568,9 @@ modules:
       - path: "lib/ui/widgets/reasoning_toggles.dart"
         lines: 122
         symbols: ["ReasoningToggles"]
+      - path: "lib/ui/widgets/session_files_view.dart"
+        lines: 1906
+        symbols: ["FilesViewMode", "SessionFilesView"]
       - path: "lib/ui/widgets/session_info_dialog.dart"
         lines: 264
         symbols: ["SessionInfoDialog"]
@@ -584,12 +597,12 @@ modules:
         symbols: ["formatTokensCompact", "formatTokensFull", "formatDuration", "UsageBadge"]
   - id: "util"
     path: "lib/util"
-    lines: 306
+    lines: 330
     deps: []
     files:
       - path: "lib/util/editor_launcher.dart"
-        lines: 107
-        symbols: ["EditorLaunchResult", "openInEditor", "openDirectory", "openUrl"]
+        lines: 131
+        symbols: ["EditorLaunchResult", "openInEditor", "openWithSystemDefault", "openDirectory", "openUrl"]
       - path: "lib/util/line_diff.dart"
         lines: 199
         doc: "A tiny, dependency-free **line level** diff (longest common subsequence)."
@@ -713,6 +726,12 @@ tests:
   - path: "test/python_runtime_test.dart"
     lines: 203
     cases: 15
+  - path: "test/sandbox_file_test.dart"
+    lines: 361
+    cases: 28
+  - path: "test/sandbox_repository_test.dart"
+    lines: 241
+    cases: 17
   - path: "test/sandbox_resolution_test.dart"
     lines: 185
     cases: 14
@@ -722,6 +741,9 @@ tests:
   - path: "test/search_filter_test.dart"
     lines: 219
     cases: 28
+  - path: "test/session_files_view_test.dart"
+    lines: 765
+    cases: 20
   - path: "test/session_ops_test.dart"
     lines: 93
     cases: 7

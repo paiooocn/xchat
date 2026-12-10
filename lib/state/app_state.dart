@@ -16,6 +16,7 @@ import '../data/memory_repository.dart';
 import '../data/models_dev_repository.dart';
 import '../data/note_repository.dart';
 import '../data/project_repository.dart';
+import '../data/sandbox_repository.dart';
 import '../data/session_repository.dart';
 import '../data/template_repository.dart';
 import '../llm/session_compressor.dart';
@@ -56,6 +57,7 @@ class AppState extends ChangeNotifier {
     NoteRepository? noteRepository,
     ExternalDocRepository? externalDocRepository,
     ExpertiseRepository? expertiseRepository,
+    SandboxRepository? sandboxRepository,
   }) : memoryRepository = memoryRepository ?? const MemoryRepository() {
     this.indexRepository = indexRepository ?? IndexRepository(paths);
     this.noteRepository =
@@ -64,6 +66,7 @@ class AppState extends ChangeNotifier {
         externalDocRepository ?? ExternalDocRepository();
     this.expertiseRepository =
         expertiseRepository ?? ExpertiseRepository(paths);
+    this.sandboxRepository = sandboxRepository ?? const SandboxRepository();
   }
 
   final AppPaths paths;
@@ -80,6 +83,9 @@ class AppState extends ChangeNotifier {
 
   /// 用户磁盘上的外部 Markdown 文件（不写 front-matter、不进索引）。
   late final ExternalDocRepository externalDocRepository;
+
+  /// 会话工作目录（sandbox）的**只读**扫描 / 预览读取（会话资源查看器）。
+  late final SandboxRepository sandboxRepository;
 
   /// Reads/initialises the `.memory/` index inside a project sandbox.
   final MemoryRepository memoryRepository;

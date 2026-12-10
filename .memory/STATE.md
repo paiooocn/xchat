@@ -1,5 +1,541 @@
 # STATE — 进度交接
 
+## 2026-12-10 · **发布 v0.10.0**（已提交，未打标签、未推送）
+
+- 把「会话资源查看器 V1–V3 + 本轮 4 个修复」整批收干：版号
+  `dist/bump_version.sh -m 0.10.0 -c` → **0.10.0+1**
+  （`pubspec.yaml` + `lib/core/app_version.dart`，
+  `flutter test --no-pub test/app_version_test.dart` 已跑通过）。
+- 提交（**唯一一笔**，`git log -1`）`feat(files): v0.10.0 — 资源查看器内置预览与弹窗，修 Linux WebView 崩溃/全屏`，
+  工作区干净。**按用户要求：未打标签、未推送。**
+- 本批含（细节见下面几节）：资源查看器 V1–V3（数据层 + 桌面浏览 + 内置预览）、
+  覆盖层改桌面居中弹窗 + 最大化/还原、Linux WebKit GBM/EGL abort 加固 + 硬崩探针、
+  音视频改走系统播放器 + 播放失败探测、宿主窗口全屏否决、长 md 溢出修复、
+  窗口预设尺寸 `1280x960 → 1440x960`（`lib/models/app_config.dart`，用户本地改动一并入库）。
+- 需要发版时（推 tag 会串行触发 android / linux-deb / windows 三个 build workflow
+  与 `publish-gitcode`）：
+  ```sh
+  git tag -a v0.10.0 -m "v0.10.0" HEAD   # HEAD = 那笔 v0.10.0 提交
+  git push origin main v0.10.0
+  ```
+  ⚠️ 本轮改了 Linux runner（`main.cc` / `my_application.cc`），**CI 出包前无需额外动作**，
+  但本地旧构建产物要 `flutter clean` 才会重编 runner。
+
+---
+
+## 2026-12-10 · **修**：视频「全屏」把整个应用甩进全屏且回不来 + 弹窗补真·最大化
+
+**实测定位**（`.tmp/wk/wkfs.c`，用 `v.webkitEnterFullscreen()` 触发，看宿主窗口状态）
+
+| 做法 | 结果 |
+|---|---|
+| 什么都不做 | 宿主窗口 `GDK_WINDOW_STATE_FULLSCREEN=1` 并**一直停在全屏** —— CSD 头栏在全屏态不显示窗口按钮 ⇒ 没有退回路径（就是用户报的第二条） |
+| `g_signal_connect("enter-fullscreen")` + `stop_emission` | **无效**（默认处理已经跑过了） |
+| `window-state-event` 里 `gtk_window_unfullscreen()` | **有效**（窗口尺寸不动） |
+
+**做了什么**
+
+- `linux/runner/my_application.cc` 新增 **`on_window_state_event`**（`activate` 里
+  `g_signal_connect(window, "window-state-event", …)`）：只要看到 FULLSCREEN 落上就
+  `gtk_window_unfullscreen()` 并返回 FALSE（继续派发给 GTK/FlView）。本应用没有任何
+  需要全屏的界面，所以一票否决。效果：点视频的 fullscreen 按钮 ⇒
+  **视频在它自己的 WebView 区域内铺满**（这就是「视频窗变大了」），应用尺寸不变，
+  再点一次还原；**必须重新编译**（改了 C++）。
+- 补上真正的放大/还原入口（不再依赖 WebView 里那个原生按钮）：
+  `_FilesOverlayState` 新增 `_maximized` + 头栏按钮 **`Key('files-overlay-maximize')`**
+  （`fullscreen` ⇄ `fullscreen_exit`）+ 键盘 **`F`**；`_overlayShell` 变成
+  「`_maximized` 或窗口太小 ⇒ `Dialog.fullscreen`，否则居中弹窗」。
+  **整屏态下 Esc 先还原、再按才关窗**（不能把人困在整屏里），
+  tooltip 同步成「还原弹窗大小（F / Esc）」。
+- 测试：`覆盖层：预览动作进居中弹窗、→ 翻页、窄窗口退回整屏、Esc 关闭` 扩到
+  20 例里的一条完整路径：⤢ → 整屏（close.dx<60）→ Esc → 退回弹窗（>100）且窗还开着
+  → `f` → 整屏 → `f` → 弹窗 → 窄窗整屏 → 宽窗弹窗 → Esc 关。键名坑：
+  字母键是 `LogicalKeyboardKey.keyF`（没有 `.f`）。
+- 文档：`docs/RESOURCE_VIEWER_DESIGN.md` §6.4、`FEATURES.md` §7、
+  `.memory/GOTCHAS.md` §39（新增一条：别拿 `enter-fullscreen` 当拦截点）、
+  `.memory/ARCHITECTURE.md` 不变量 33。
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test                     # 已跑：No issues found
+flutter test --no-pub test/session_files_view_test.dart   # 已跑：20/20
+flutter test --no-pub                                 # 已跑：全量绿
+flutter clean && flutter run -d linux                 # 改了 runner，必须重编
+```
+
+- 真机：①双击 mp4 → 弹窗里点视频的 fullscreen 按钮 → **应用不再全屏/不再卡住**，
+  视频在弹窗里铺满；再点一次还原；②点弹窗头栏 ⤢（或按 `F`）→ 整屏；再按 ⤡
+  或 `Esc` → 退回弹窗；再 `Esc` → 关闭。
+
+**遗留**
+
+- 一票否决宿主窗口全屏是**全局**的：以后若真要加「图片全屏查看器」之类的
+  应用级全屏，得先给这个钩子加一个「我们主动请求全屏」的例外（比如先置个标志）。
+- 否决只在 Linux runner 里（Windows/macOS 的 WebView 全屏走各自的宿主代码，本轮没动）。
+
+---
+
+## 2026-12-10 · **修**：视频播不出（本机缺解码器）+ 覆盖层长 md 溢出
+
+**用户实测反馈的两条**
+
+1. **视频播放失败**（上一轮的 GBM abort 已经不再退出了 ⇒ 环境变量加固生效）
+2. 双击 md 文档 → `The overflowing RenderFlex has an orientation of Axis.vertical …
+   Could not create … constraints: BoxConstraints(0.0<=w<=1160.0, h=644.0)`
+
+**问题 2 的根因与修法**（真 bug，已修）
+
+- 覆盖层/弹窗的舞台在 `Expanded` 里 = **有界**高度，而 `FilePreviewStage._buildText`
+  直接把 `markdownView()` / `SelectableText` 原样塞进去（无滚动容器）→ 长文必溢出。
+- 修：md 与正文两路都改成
+  `SelectionArea → ConstrainedBox(maxHeight: compact ? 260 : ∞) → SingleChildScrollView → 正文`。
+  顺带把预览栏（compact）的长文钉在 260 高内滚（原来会把卡片撑到几千像素）。
+- 回归用例 `覆盖层：长 md 自带滚动（不再 RenderFlex overflow）`：1700×1000、
+  120 行长 md，**双击**条目进弹窗 → 断言弹窗内有 `SingleChildScrollView`、
+  `takeException()` 为 null。**已验证反向**：把舞台改回裸 `markdownView()` 该用例即失败。
+  ⚠️ 这条用例里正文是真实 I/O，必须 `pump(120ms) + runAsync(Future.delayed(zero))`
+  交替推进（GOTCHAS §14），只 `pump(300ms)` 会停在加载态 → 断言 0 匹配（我踩过）。
+
+**问题 1 的结论：不是本应用的 bug，是系统缺解码器 + 出口给错**
+
+- 实测本机（`gst-inspect-1.0`）：有 `aacparse`/`h264` 的 **typefind**，但
+  `avdec_h264` / `vaapih264dec` / `openh264` **一个都没有**（grep 计数 0）
+  → WebKitGTK 对 H.264/AAC **根本无从解码**，`<video>` 必然 `error.code = 4/3`。
+  要能播得装系统包：`sudo apt install gstreamer1.0-libav`（或 `gstreamer1.0-plugins-bad`）。
+  **没有为此加任何播放器依赖**（`media_kit` 等仍在 GOTCHAS §39 的黑名单里）。
+- 另一个真问题：底栏「外部打开」走的是 `openInEditor(path, config.editorCommand)`，
+  而 `editorCommand` 一般是 `code --goto {file}` ⇒ 拿编辑器开 mp4 必然「播放失败」。
+  修：
+  - `lib/models/sandbox_file.dart` 新增 **`SandboxFile.isMedia`**（video||audio，唯一出处）；
+  - `lib/util/editor_launcher.dart` 新增 **`openWithSystemDefault(path)`**
+    （`open` / `cmd start` / `xdg-open`，**忽略 `editorCommand`**）；
+  - `session_files_view.dart` 的 `_openExternal` 按 `file.isMedia` 分派：媒体 →
+    系统默认程序（mpv/VLC 自带解码，真能播），其余仍走编辑器命令；
+    两处按钮文案对媒体改成**「系统播放器」**（预览栏动作条 + 弹窗底栏）。
+- 新增**播放失败探测**（`_MediaPreviewState._startProbe`，仅 Linux）：建好会话后
+  每 600ms（最多 10 次）用 `runJavaScriptReturningResult` 读
+  `document.querySelector('video,audio')` 的 `error.code` / `readyState`；
+  拿到 `error:` 就换成提示卡「内置播放器放不出这个文件 · <人话原因>」+
+  **`Key('media-preview-external')` 「用系统播放器打开」**。
+  读不到（平台不支持回读 / 没媒体元素）就**什么都不说**，避免误报。
+  `_mediaFailureText(code)` 是 code→文案的唯一出处（4 = 明确点名 `gstreamer1.0-libav`）。
+- `linux/runner/main.cc` 加了逃生口：`export XCHAT_WEBKIT_HW_ACCEL=1` 时
+  **一个 `WEBKIT_*` 都不设**（想在硬解上做对比实验的用户 / 排查用）。
+
+**改了哪些文件**
+
+- 改：`lib/ui/widgets/file_preview_stage.dart`（舞台滚动 + 播放探测 + `_StageNote`
+  的 action 复用）、`lib/ui/widgets/session_files_view.dart`（媒体走系统播放器、
+  按钮文案）、`lib/util/editor_launcher.dart`（`openWithSystemDefault`）、
+  `lib/models/sandbox_file.dart`（`isMedia`）、`linux/runner/main.cc`（逃生口）、
+  `test/session_files_view_test.dart`（+1 例 → 本文件 **20 例**）、
+  `.memory/{STATE,GOTCHAS,ARCHITECTURE,MAP}`、`FEATURES.md`
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test                                   # 已跑：No issues found
+flutter test --no-pub test/session_files_view_test.dart             # 已跑：20/20
+flutter test --no-pub                                               # 见下（全量 630）
+```
+
+- 真机（改 Dart + runner：**`flutter clean && flutter run -d linux`** 一次）：
+  ①双击长 md → 弹窗内正文可滚、控制台无 overflow；
+  ②双击 mp4 → 若本机没解码器，几秒内出现「内置播放器放不出这个文件…装
+  gstreamer1.0-libav」+「用系统播放器打开」，点了应真的拉起 mpv/VLC；
+  ③想验证内置播放本身没问题：`sudo apt install gstreamer1.0-libav` 后再双击；
+  ④`XCHAT_WEBKIT_HW_ACCEL=1 flutter run -d linux` 可回到「未加固」状态复现崩溃。
+
+**遗留**
+
+- 探测只在 Linux 跑（Android/Windows/macOS 的系统 WebView 自带 H.264/AAC）。
+- 探测窗口 6 秒；用户在 6 秒后才点播放的极端场景仍会看到黑框（底栏按钮文案已对）。
+- 弹窗不可拖拽改大小；V4/V5 仍未做。
+
+## 2026-12-10 · **改**：桌面端双击预览 = 居中弹窗（不再是整屏覆盖层）
+
+**需求**（用户）：「桌面端双击查看图片/音频/视频/md 文档时，能改为弹窗显示吗」
+
+**做了什么**
+
+- `lib/ui/widgets/session_files_view.dart`：`_FilesOverlay` 的外壳从写死的
+  `Dialog.fullscreen` 改出新方法 **`_overlayShell({background, child})`** ——
+  四种内容（图片 / 音视频 / md / 文本·Office）**共用同一条路径**（双击条目、
+  预览栏「预览」动作、无预览栏的窄断点全是 `_showOverlay`），所以只改外壳一处：
+  - 窗口 ≥ `kFilesOverlayDialogMinWidth(760) × kFilesOverlayDialogMinHeight(520)`
+    ⇒ `Dialog`（居中、圆角 14 + `outlineVariant` 描边、`elevation 8`、
+    `insetPadding = kFilesOverlayDialogMargin(48)`、`clipBehavior: antiAlias`），
+    尺寸 = `min(窗口 - 2*margin, kFilesOverlayMaxWidth(1240) / MaxHeight(900))`；
+    点蒙层即关（`showDialog` 默认 `barrierDismissible`）。
+  - 窗口更小 ⇒ 仍 `Dialog.fullscreen`（弹窗在这种尺寸里没法看）。
+  - **key 与交互一字未改**：`files-overlay` / `-close` / `-pos` / `-next` /
+    `-zoom` / `-zoom-in` / `-stage`，键盘 `← → + - Esc`、缩放、引用到对话、
+    复制路径、外部打开全保留；`Key('files-overlay')` 挂在两种外壳上，
+    所以既有断点测试（`<1000 去预览栏`）不受影响。
+- 新常量集中在「尺寸规格」段（`dart:math as math` 引入做 `min`）。
+- 测试：`test/session_files_view_test.dart` 原「覆盖层」用例改名并加了几何断言
+  （1700×1000 时 `files-overlay-close` 的 `dx > 100` = 居中弹窗；把
+  `tester.view.physicalSize` 改成 700×900 → `dx < 60` = 整屏；改回 1700×1000
+  又回弹窗）——**同一个已打开的覆盖层**在窗口尺寸变化时当场切外壳。
+  本文件 **19 例**。
+- 文档同步：`docs/RESOURCE_VIEWER_DESIGN.md`（§6.4 标题/正文、§5 交互表「双击条目」、
+  断点表 820–999 行、V3 行）、`FEATURES.md` §7「产出文件浏览」行。
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test                                  # 已跑：No issues found
+flutter test --no-pub test/session_files_view_test.dart            # 已跑：19/19
+flutter test --no-pub                                              # 见下（全量）
+```
+
+- 真机（`flutter run -d linux`，改了 Dart 侧热重载即可）：①资源视图里**双击**
+  `shot.png` / `report.md` / `voice.mp3` / `video.mp4` → 出现**居中弹窗**，四周能看到
+  主界面并带投影圆角；②点弹窗外蒙层 / `Esc` / 头栏 ✕ 都能关；③`← →` 翻页、
+  `+ -` 缩放图片仍生效；④把窗口拖到 <760 宽 → 自动退回整屏。
+
+**下一步 / 遗留**
+
+- 弹窗尺寸是常量上限（1240×900），**不可拖动改大小**、不记忆上次尺寸；要做「可拖分栏」
+  得给 `Dialog` 外面再套 resize 手柄（一期没引依赖）。
+- 窄断点（<1000）没有预览栏，**单击**条目只是选中（不可见），要进弹窗仍需双击 ——
+  与改动前一致；若想让窄屏单击即开弹窗，改 `_onCardTap` 按断点分派即可。
+- V5（移动端全屏资源页）仍未做，届时移动端复用同一 `_FilesOverlay`（窄屏天然走整屏）。
+
+## 2026-12-10 · **修**：Linux 资源查看器双击音频/视频 ⇒ 整个程序退出（WebKitGTK GBM abort）
+
+**现象 / 根因**（`flutter run -d linux`，日志 `Could not create GBM EGL display:
+EGL_NOT_INITIALIZED. Aborting...` + `Lost connection to device`）
+
+- 字符串在 **libwebkit2gtk-4.1**（`strings` 定位到
+  `Source/WebCore/platform/graphics/gbm/GraphicsContextGLTextureMapperGBM.cpp::
+  prepareForDisplay()`）：WebKit 建 GBM EGL display 失败时**直接 `abort()`**，
+  不是可 catch 的异常 —— V3 的「视频/音频走 `webview_all` 内嵌播」正好踩上。
+- 本机 GBM EGL **确实是坏的**（用 python ctypes 直接验：
+  `eglInitialize(gbm_device(/dev/dri/renderD128))` → err `0x3001`
+  = `EGL_NOT_INITIALIZED`；`card1` 同样）。旁证：`libEGL warning: pci id …
+  10de:1c02, driver (null)` / `DRI2: failed to create screen`
+  （NVIDIA 专有驱动 + mesa 无对应 DRI 驱动）。
+- 独立复现（`.tmp` 里的最小 C 程序，已删）：`WEBKIT_WEB_RENDER_DEVICE_FILE=
+  /dev/dri/renderD128` + 一个播视频的页面 ⇒ 同一行日志 + **主进程 core dump
+  (rc=134)** —— 证明死的是宿主进程，Dart 侧无从兜。
+- 顺带发现：本机 GStreamer 缺 `gst-libav`/`plugins-bad` ⇒ **H.264/AAC 在 WebKit 里
+  根本放不出来**（黑屏，不是崩），mp3(vorbis… ) 走 mpg123 可以。属系统前提。
+
+**做了什么**（两层防护，零新依赖）
+
+- **① 绕开 GBM 路径**：`linux/runner/main.cc` 在 `g_application_run` 前
+  `setenv(..., overwrite=0)` 四个开关 —— `WEBKIT_DISABLE_DMABUF_RENDERER` /
+  `WEBKIT_DMABUF_RENDERER_DISABLE_GBM` / `WEBKIT_GST_DISABLE_GL_SINK` /
+  `WEBKIT_WEBGL_DISABLE_GBM`（各关掉一条会建 GBM EGL 的路径：dmabuf 合成器 /
+  GBM 缓冲分配 / GStreamer GL 视频 sink / WebGL）。
+  **实测**：前两个都能挡下上面那个 repro 的 abort；网上常被推荐的
+  `WEBKIT_DISABLE_COMPOSITING_MODE=1` **挡不住**（仍然 core dump）—— 别再拿它当解药。
+  `overwrite=0` 保证用户自己 export 过就以用户为准（也方便反向对比测试）。
+- **② 硬崩探针（自我愈合）**：`lib/ui/widgets/file_preview_stage.dart`
+  新增顶层常量 `kMediaWebViewProbeKey`（`SharedPreferences:
+  files_media_webview_probe`）。`_MediaPreviewState._start()` 在
+  `WebViewSession.create` **之前**置位，软失败（`session == null` / 抛异常）
+  与 `dispose()` 都清位 ⇒ 位还留着 = 上次进程是被 abort 带走的 ⇒ 本次**不建 WebView**，
+  渲染提示卡（`Key('media-preview-retry')` 「重试内置播放」= 清位重跑一次）。
+  探针只在 `Platform.isLinux` 生效；读不到 SharedPreferences 时整套逻辑自动退化成
+  「无探针」（不能因为存储不可用就不让人播）。
+- `_StageNote` 加了可选 `actionLabel` / `actionKey` / `onAction`（提示卡从此能带动作按钮）。
+- 文档同调：`docs/RESOURCE_VIEWER_DESIGN.md` §12 新增一条（含「别拆这两层」与
+  「缺解码器是黑屏不是崩溃」）、`FEATURES.md` §7「产出文件浏览」行补 Linux 前提、
+  `.memory/ARCHITECTURE.md` 不变量 33 舞台段、`.memory/GOTCHAS.md` §39 新增一条。
+
+**改了哪些文件**
+
+- 改：`linux/runner/main.cc`、`lib/ui/widgets/file_preview_stage.dart`、
+  `test/session_files_view_test.dart`（+2 例）、
+  `docs/RESOURCE_VIEWER_DESIGN.md`、`FEATURES.md`、`.memory/ARCHITECTURE.md`、
+  `.memory/GOTCHAS.md`、`.memory/STATE.md`、`.memory/MAP.yaml`（生成器刷新）
+- 入口 / 布局 / 扫描层 / `pubspec.yaml`（仍 **0.9.7+1**）零改动
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test                                    # 已跑：No issues found
+flutter test --no-pub test/session_files_view_test.dart              # 已跑：19/19
+flutter test --no-pub                                                # 已跑：629 passed, 1 skipped
+```
+
+- 新增用例（`if (!Platform.isLinux) return;` 守卫）：①探针位残留 ⇒ 舞台出现
+  「已暂停内置播放」提示卡 + 「重试内置播放」，且预览栏**没有**永远转圈的加载态；
+  点重试 ⇒ 提示卡消失、不抛异常。②媒体舞台收尾（切到图片条目触发 dispose）后
+  探针位不残留（否则下次启动会被误挡）。
+  **注意时序坑**：探针要读 SharedPreferences（真实异步），假时钟里必须
+  `await tester.runAsync(() async => Future<void>.delayed(Duration.zero)); await tester.pump();`
+  才会落到 UI，否则断言 0 匹配。
+- **必须重新编译**（改了 C++ runner，热重载不够）：
+  `flutter clean && flutter run -d linux`，然后双击 `video.mp4` / `voice.mp3`：
+  ①程序不再退出；②mp3/ webm 应能真播；③H.264 mp4 若黑屏 → 装
+  `gstreamer1.0-libav`（或直接用「外部打开」）；④网页搜索那条 WebView 链路同样受益
+  （以前也在这条 GBM 路径上）。
+- 想验证「探针」这条兜底：`sqlite`式手工写偏好消息太绕，直接
+  `HOME=… flutter run` 后把 `~/.local/share/<app>/…` 里的
+  `files_media_webview_probe` 手工置 true 再启动即可（或跑上面的用例）。
+
+**下一步 / 遗留**
+
+- 探针是**全局单位**：覆盖层与预览栏同时挂着两个 `MediaPreview` 时，先 dispose 的那个
+  会把位清掉（残留判定的窗口变窄，不影响正确性）。要更精确得改成「路径 + 时间戳」记账。
+- `WEBKIT_DISABLE_DMABUF_RENDERER=1` 的代价是页面合成/视频回退 CPU（本地播放与正文
+  抽取两种用途无感）；若以后要按机器能力自适应，可在 runner 里探一次
+  `eglInitialize(GBM)`（需要 `libgbm-dev` 构建依赖，一期没引）。
+- Linux 侧仍**不装解码器就不播 H.264/AAC**：一期不做「引导用户装 gstreamer1.0-libav」。
+- V4/V5（turn 结束重扫、未读圆点、移动端全屏资源页）仍未做（见上一节）。
+
+## 2026-12-09 · **V3+**：资源查看器内置打开图片 / 视频 / 音频 / md（零新依赖）
+
+**需求**（用户）：「程序内置支持打开图片/视频/音频/md文件」—— 推翻 P2「音视频只给元数据卡」。
+
+**做了什么**
+
+- 新增 **`lib/ui/widgets/file_preview_stage.dart`**：舞台渲染的唯一出处
+  `FilePreviewStage(file, repository, zoom, compact)`。
+  - 图片 → `ImagePreview`：`InteractiveViewer` 1–6 倍 + 双击复位（共用外部
+    `TransformationController`，覆盖层的 `− % +` 与舞台同一个缩放）。
+  - **视频 / 音频 → `MediaPreview`：复用已有的 `webview_all`**
+    （`WebViewSession.create(mode: shared)` → `setJavaScriptMode` →
+    `loadRequest(Uri.file(path))`，系统 WebView 的 HTML5 原生播控）。
+    **没有新增任何依赖**（不引 `video_player` / `audioplayers` / `media_kit`）；
+    会话在 `didUpdateWidget`（换文件）与 `dispose` 里 `close()`，
+    创建失败 / 平台没有 WebView 实现一律退化成提示卡，不抛异常。
+  - **Markdown → `markdownView()`**（不变量：不许另写渲染器）；
+    文本 / 代码 / CSV / JSON / yaml… → 等宽 `SelectableText`，
+    走 `SandboxRepository.readTextPreview`（上限 `kMaxTextAttachmentChars`，截断有标记）。
+  - **Office(docx/xlsx/pptx) → `extractOfficeText`** 抽正文按文本渲染（复用既有能力，
+    没在查看器里再写 zip 解析）；`.doc/.xls/.ppt` 与 pdf 等仍只给元数据 + 外部打开。
+  - 任何一路读不出 / 文件已失效 → `_StageNote` 软提示（不整页报错）。
+- **`lib/ui/widgets/session_files_view.dart`**：
+  - 预览栏舞台改接 `FilePreviewStage`（原来只有图片 + 骨架），`_stageBox` 支持
+    `minHeight`（媒体 190）；面板持有 `TransformationController _zoom`（dispose 释放）。
+  - `_FilesOverlayDialog`（V2 的元数据弹窗）**换成 `_FilesOverlay` 整屏覆盖层**
+    （`Dialog.fullscreen`）：头 40（✕ · 名称 · 相对路径 · 大小 · 修改时间 · `n/N` · ‹ ›）
+    / 中 `FilePreviewStage` / 底 44（`− % +`、适合窗口、引用到对话、复制路径、外部打开）；
+    键盘 `← → + - Esc`（`Focus.onKeyEvent`）；翻页范围 = 当前筛选+排序结果（所见即所得）。
+  - 删掉本文件里重复的 `fileKindIcon` / `formatSandboxModified`（移到 stage 文件，单一出处）。
+- 入口/布局/扫描层**没动**；顶栏「资源 n」与断点常量同上一轮。
+
+**改了哪些文件**
+
+- 新增：`lib/ui/widgets/file_preview_stage.dart`
+- 改：`lib/ui/widgets/session_files_view.dart`、`test/session_files_view_test.dart`
+  （新增一组 5 例：md 渲染 / 文本等宽 / 图片舞台有界不炸 / 视频+音频软降级 /
+  覆盖层翻页+Esc；本文件共 **17 例**）、`docs/RESOURCE_VIEWER_DESIGN.md`（§2.1 表 + §11 P2 改口）、
+  `FEATURES.md`（§7 产出文件浏览一行改写）、`.memory/ARCHITECTURE.md`（不变量 33 补舞台段）、
+  `.memory/GOTCHAS.md`（§39 补两条：别加播放器依赖、舞台必须有界）
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test
+flutter test --no-pub test/sandbox_file_test.dart test/sandbox_repository_test.dart     test/session_files_view_test.dart      # 已跑：62/62（28 + 17 + 17）
+flutter test --no-pub                      # 已跑：627 passed, 1 skipped
+```
+
+- 真机要点（Linux/Windows/Android 都要看一眼）：①点 mp4/mp3 → 预览栏出现系统 WebView
+  播控并能播；②整屏覆盖层里 `←/→` 翻页、`+/-` 缩放图片、`Esc` 关；③打开 `report.md`
+  应渲染标题/表格/代码块（不是原始井号）；④`plot.py`/`sales.csv` 等宽可选中复制；
+  ⑤Linux 上若缺 gstreamer 插件导致黑屏，属编码支持问题 —— 提示卡 + 外部打开仍可用。
+
+**下一步 / 遗留**
+
+- V4（turn 结束重扫 + 未读圆点 + 引用联动）、V5（移动端全屏资源页）仍未做。
+- 覆盖层的**文本/Office 长文**目前跟随外层滚动，没有独立滚动条；音频只有原生控件
+  （无波形/时长占位画）。
+- 视频在预览栏里被钉成 200px 高（16:9 会留黑边），想自适应得改成可拖的分栏。
+- Linux 的 WebView 依赖 `libwebkit2gtk-4.1`（与网页搜索同一前提）；无该库时视频/音频
+  一律退化成提示卡 —— 一期不做「装不上就引导用户装」。
+
+---
+
+## 2026-12-09 · 实现（V1+V2）：**会话资源查看器** — 数据层 + 桌面浏览
+
+**需求**（用户）
+
+照已定稿的设计实现「浏览会话 sandbox 产出文件」（图片/视频/音频/文档/表格/演示/代码）：
+`docs/RESOURCE_VIEWER_DESIGN.md` + `docs/mockups/resource_viewer.html`（尺寸以画板⑥为准）。
+**本轮只做 V1（数据层）+ V2（桌面浏览）**；V3 预览 / V4 打通对话 / V5 移动端留下一轮。
+P1–P7 已拍板：主区内视图切换、不引播放器、不内嵌 PDF、只扫盘、**一期零写操作**、
+不做全局资源库、`attachments/` 默认隐藏。
+
+**做了什么**
+
+- **V1 `lib/models/sandbox_file.dart`（新增，纯函数层）**：`SandboxFileKind`（§4.1 的 8 类）
+  + 分类表 `kSandboxKindExtensions`（唯一出处）+ `classifySandboxFile(path)` /
+  `sandboxFileExtension(path)`（自己切扩展名：`.bashrc` 算无扩展名、尾点 `weird.` 不算
+  `.`、多点取最后一段）+ `SandboxFile`（绝对路径 / 相对 sandbox 路径 / 名称 / kind /
+  大小 / mtime / `missing` 已失效）+ `sandboxFileMatchesQuery`（文件名 + 相对路径，
+  大小写不敏感）+ `sortSandboxFiles`（**稳定**：用原始下标兜底，`List.sort` 本身不稳定；
+  缺 mtime 恒排末尾）+ `groupSandboxFiles(none|kind|directory)`（恒等式
+  `sum(group.count) == files.length`）+ `sandboxKindCounts`（恒含 8 类、缺项记 0）。
+- **V1 `lib/data/sandbox_repository.dart`（新增，只读）**：`scan(sandbox, {includeAttachments,
+  maxDepth = kSandboxScanMaxDepth(4), maxFiles = kSandboxScanMaxFiles(2000)})` →
+  `SandboxScan{root, files, truncated, error}`（+ `totalBytes`/`sizeLabel`）。纪律照
+  `ExternalDocRepository.scanDirectory`：只 stat 不读正文、`followLinks: false`、跳过
+  `.` 开头项与 `__pycache__`/`node_modules`/`build`/`dist`、单个子目录失败只跳过、
+  stat 失败标 `missing` 而不整次失败；`attachments/` 默认排除（P7）。**错误文案是真的**：
+  空路径 → `会话还没有工作目录`；不存在 → `工作目录不存在：<path>`；根目录读不了 →
+  `工作目录不可读：<原因>`（不退化成「还没有产出文件」）。另提供 `readTextPreview(path,
+  {maxChars = kMaxTextAttachmentChars})`（V3 用；行尾归 LF、二进制给错误而不是乱码、
+  超限截断标 `truncated`）。**零写接口**。
+- **接线**：`AppState.sandboxRepository`（构造可注入，默认 `const SandboxRepository()`）；
+  `SessionController` 加 `producedFileCount`（扫盘缓存）+ `filesViewRequested` 一次性请求
+  （`requestFilesView` / `clearFilesViewRequest` / `setProducedFileCount`）。
+- **V2 `lib/ui/widgets/session_files_view.dart`（新增）**：`SessionFilesView` = 返回条 38
+  （`‹ 返回对话` + `Key('chat-view-back')` + 文件数/总大小/sandbox 短路径 + 重扫 + ⋮
+  「打开工作目录 / 复制工作目录路径」）+ 左导航 184（类型 9 行带计数（选中 =
+  `TagFilterChip.selectedColor` 蓝底白字无对钩）+ 目录段 + 「包含上传附件」开关）+
+  中栏工具条 44（搜索≤230 / 分组▾ / 排序▾ / 网格⇄列表 `SegmentedButton`）+ 网格
+  （`minmax(132,1fr)`、缩略区 92、圆角 12、选中主色 1.5px 描边）或列表（行 38 /
+  表头 28 可点排序）+ 分组标题带计数 + 右预览 380（元数据 + 4 个动作：预览 /
+  引用到对话（`stagePaths`）/ 复制路径 / 外部打开（`openInEditor`）；图片
+  `InteractiveViewer` 1–6 倍；其余类型只给骨架，渲染留 V3；可收起成 40px 竖轨，
+  存 `SharedPreferences: files_preview_collapsed`）。断点常量 `kFilesNavMinWidth = 1200` /
+  `kFilesPreviewMinWidth = 1000`（1000–1199 → 顶部 chips + 预览 300；<1000 → 去预览栏，
+  点条目进 `_FilesOverlayDialog` 覆盖层）。状态全集：骨架 / 三种空态文案不同
+  （「还没有可浏览的工作目录」+真错 / 「这个会话还没有产出文件」 / 「没有匹配的文件」+
+  当前筛选）/ 截断黄条 / 失效卡片置灰（`文件已不存在` + `broken_image_outlined`）。
+  只用 `colorScheme.surface*` / `outlineVariant` / `primary`（截断条借用
+  `tertiaryContainer`），**零新增硬编码色值**。
+- **V2 入口（`home_page.dart`）**：`_Header` 第一行标题右侧 `_FilesPill`
+  （`Key('chat-files-toggle')`，高 26、圆角 999、常驻，`n=0` 不带数字；计数读
+  `controller.producedFileCount`，面板 `initState` 后**帧后**补扫一次，build 里不碰磁盘）；
+  `_SessionMenu` 新增 `PopupMenuItem(value: 'files')`「产出文件」（与 `open_dir` 并列，
+  `open_dir` 保留）→ `controller.requestFilesView()` + 选中该会话；
+  `_SessionChatPanelState` 新增 `_ChatPanelView { chat, files }`，资源视图替换消息区而
+  **底部 `InputArea` 保留可用**；切会话（面板 key 变）自然复位成 `chat`。
+- **零改动**：`pubspec.yaml` 版号仍 **0.9.7+1**、会话 XML、`index.json`、
+  `CatalogIndex.version`、依赖。
+
+**改了哪些文件**
+
+- 新增：`lib/models/sandbox_file.dart`、`lib/data/sandbox_repository.dart`、
+  `lib/ui/widgets/session_files_view.dart`、`test/sandbox_file_test.dart`（28 例）、
+  `test/sandbox_repository_test.dart`（17 例）、`test/session_files_view_test.dart`（12 例）
+- 改：`lib/ui/pages/home_page.dart`（`_ChatPanelView` + `_FilesPill` + `_SessionMenu` 两项 +
+  面板视图切换）、`lib/state/app_state.dart`（`sandboxRepository`）、
+  `lib/session/session_controller.dart`（计数缓存 + 视图请求）、`FEATURES.md`（§7 一行）、
+  `.memory/ARCHITECTURE.md`（不变量 33）、`.memory/GOTCHAS.md`（§39）、`.memory/MAP.yaml`
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test                                    # 已跑：No issues found
+flutter test --no-pub test/sandbox_file_test.dart \
+    test/sandbox_repository_test.dart test/session_files_view_test.dart  # 已跑：57/57
+flutter test --no-pub                                                # 已跑：622 passed, 1 skipped
+```
+
+- 真机要点（需你自己跑 `dist/build_apk.sh -p` 或桌面 `flutter run`，本轮**未打包**）：
+  ①进一个跑过工具 producing 文件的会话 → 标题右侧「资源 n」；②点进去 → 三栏，左导航点
+  「图片」条目数与计数一致；③切列表/网格，点表头改排序；④点图片卡片 → 右栏可缩放看图，
+  「引用到对话」后下方输入卡当场出现芯片；⑤收起/展开预览栏，重启后保持；⑥窗口拖到
+  ~1100 / ~900 看降级。
+
+**下一步 / 遗留问题**
+
+- **V3**：Markdown（`markdownView()`）/ 文本代码 / Office（`extractOfficeText`）渲染 +
+  整屏覆盖层（键盘 `← → + - Esc` 翻页）；现在 `_FilesOverlayDialog` 只是 820–999 的
+  兜底覆盖层（元数据 + 图片），预览栏里非图片类型只有骨架。
+- **V4**：每轮结束 debounce 800ms 重扫、胶囊「未读新产出」圆点、「本轮新产出」小点。
+- **V5**：`_MobileChatPage` AppBar 入口 + push 全屏资源页（同 `_MobileNotePage`）。
+- 待你确认的取舍：①**断点按资源视图可用宽度**量（LayoutBuilder），不是窗口宽度 ——
+  窗口 1400（侧栅 288）主区≈1112 会走 chips 模式；若要按窗口量就改读 `MediaQuery`。
+  ②画板⑥的「8 种类型图标色」与「不新增硬编码色值」冲突，现在统一用
+  `primary`（非图片）/ 缩略图（图片）/ `onSurfaceVariant`（失效）；③「包含上传附件」
+  开关只影响重新扫描（会重跑一次 I/O）；④侧栏「更多操作 → 产出文件」用
+  `SessionController.filesViewRequested` 做一次性投递（面板未挂载时由 `initState` 消费），
+  仓库里没有你说的那个 `_onSessionMenu`，实际入口是 `_SessionMenu._handle`；
+  ⑤一期不做缩略图磁盘缓存 / 文件监听（刷新靠按钮与进视图）；
+  ⑥图片缩略图与预览舞台用 `Image.file(File(path))`（与 `message_bubble` 现有写法一致）：
+  不变量 2 指的是「扫盘 / 读正文走 repository」，像素解码仍由 Flutter 图像管道直接
+  读文件。若要严格隔层，得给仓库加 `readImageBytes` 再换 `Image.memory`。
+
+---
+
+## 2026-12-09 · 设计（未实现）：**会话资源查看器** UI 布局
+
+**需求**（用户）
+
+在程序里设一个「会话产出文件」的资源查看器，浏览产出的图片 / 视频 / 音频 / 文档等内容；
+**本轮只设计 UI 布局**，不写 Dart。
+
+**做了什么**（零 `lib/` 改动、零依赖变更、零版号变更）
+
+- 新增 **`docs/RESOURCE_VIEWER_DESIGN.md`**：现状盘点（现在只有「更多操作 → 打开工作目录」跳系统
+  文件管理器）→ 一期范围与明确不做（跨会话资源库 / 内嵌播放 / PDF 渲染 / 重命名 全列二期）→
+  类型分类表（8 类，纯函数 `classifySandboxFile` 落 `lib/models/sandbox_file.dart`，与
+  `sidebar_filter.dart` 同风格）→ 扫描规则 → 入口与导航 → 三栏布局与断点表 → 交互表 →
+  改动面清单 → V1–V5 分期 → **P1–P7 待拍板** → 实施必避的坑。
+- 新增 **`docs/RESOURCE_VIEWER_KICKOFF.md`**：开发会话的**首轮输入提示词**（用户已确认原型没问题，
+  下一步换新会话写代码）。P1–P7 按设计文档推荐值**已在提示词里拍死**（只扫盘 / 不引播放器 /
+  只做删除 / 宿主是主区视图切换 / 默认隐藏 `attachments/`），范围切成 **V1 数据层 + V2 桌面浏览**
+  一轮、V3–V5 后续；提示词内列出要复用的真实锚点（`_Header` / `TaskChatHeader` /
+  `InputAreaState.stagePaths` / `ExternalDocRepository.scanDirectory` / `TagFilterChip` /
+  `confirmDelete` / `testTheme()`）与三个新测试文件、收尾清单（analyze/test + 刷 MAP +
+  不改版号不提交）。**用户已确认**：P1–P7 按推荐值执行；开发会话**不提交/不打标签/不推送**。
+- **P5 随后被收紧**（用户：「实现任务不做删除相关操作」）⇒ 一期查看器**只读**：
+  不删除 / 不重命名 / 不移动 / 不新建，`SandboxRepository` **不预留 delete() 接口**。
+  三处已同步，避免新会话照原型把删除加回来：设计文档 §2.1/§6.3/§7/§9/§10/§11(P5)、
+  原型（预览栏动作条、移动端长按表、交互流程、删掉 `.abtn.danger` 与 `i-trash` 图标）、
+  交接稿（P5 / V1 接口 / V2 动作条 / 结尾「已确认项」）。
+- 新增 **`docs/mockups/resource_viewer.html`**：单文件、零外部依赖、深浅色可切（沿用
+  `docs/mockups/notes_ui.html` 的设计令牌与画板结构，图标全用内联 SVG）。7 块画板：
+  ①桌面三栏资源视图 ②视图与状态变体（列表 / 预览栏收起 / 不可预览 / 空态 / 骨架 / 截断+无权限）
+  ③四类预览 + 全屏覆盖层 ④断点降级（≥1200 / 1000–1199 / 820–999）⑤移动端四屏 ⑥尺寸规格表 ⑦交互流程。
+- **核心设计结论**：
+  - 入口 = 会话顶栏 `_Header` **第一行标题右侧**的「资源 n」胶囊（那行现在标题独占、右侧空着）+
+    会话「更多操作」菜单项；**不往侧栏顶行加第 8 个按钮**（已挤到 288px 下限）。
+  - 宿主 = `SessionChatPanel` 内部**视图切换**（对话 ⇄ 资源），返回条复用 `TaskChatHeader` 的形态；
+    不新增侧栏 Tab、不新增路由（不变量 16/20 不动）。移动端才 push 全屏页（同 `_MobileNotePage`）。
+  - 布局 = 返回条 38 + 左导航 184 + 中浏览区（网格 `minmax(132px,1fr)` / 列表行 38）+ 右预览 380
+    （收起 40 竖轨）+ **底部 `InputArea` 保留**（「引用到对话」走已有 `InputAreaState.stagePaths`，
+    芯片当场可见，不用切视图）。
+  - 数据 = **只扫盘**，不写会话 XML、不进 `index.json`、不 bump `CatalogIndex.version`；
+    读写全走新增的 `lib/data/sandbox_repository.dart`（不变量 2：UI 不碰 FS）。
+  - 预览只有一期能力：**图片 / Markdown / 文本代码 / Office 抽文本**（复用 `markdownView()` +
+    `extractOfficeText()`）；视频·音频·PDF 给元数据卡 + 外部打开，**不新增播放器依赖**。
+  - 默认**隐藏 `attachments/`**（那是用户输入的附件，不算产出），左导航一个开关放行。
+- 修掉设计稿自身 3 处不一致：假想的「还有 1 张」占位卡（网格本就滚动，删）、
+  分组条目数与左导航计数不等（重排成 12 = 5+1+1+2+1+1+1 = 3+4+3+2）、
+  预览栏写了「第 6 轮 / 来源工具」这种**一期拿不到**的元数据（改为只给磁盘 stat 可得字段，
+  并按轮次归属明确标成 P4 二期）。
+- 纠正文档里两处**假引用**：文本预览上限改回已有常量 `kMaxTextAttachmentChars`（不再新造
+  `kMaxTextPreviewChars`）；扫描阈值说清「纪律照 `ExternalDocRepository.scanDirectory`
+  （3 层 / 800 项），但深度 4 / 2000 项**故意更大**」，别写成「已对齐」。
+
+**怎么验证**
+
+```sh
+# 纯文档，无代码改动；设计图渲染核对（沙箱 chromium 要带 --no-sandbox）
+/home/yimo/.cache/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-linux64/chrome-headless-shell \
+  --headless --no-sandbox --disable-gpu --hide-scrollbars --window-size=1680,20000 \
+  --screenshot=/tmp/rv.png file://$PWD/docs/mockups/resource_viewer.html
+```
+
+- 已逐画板截图核对：浅色 5160px 全高无溢出/无错位，深色态同样正常（emoji 全换成内联 SVG，
+  避免无字体环境出豆腐块）。
+- 文中引用的符号已逐个 grep 确认真实存在：`_Header` / `TaskChatHeader` / `InputAreaState.stagePaths` /
+  `markdownView()` / `isOfficeExtension` / `extractOfficeText` / `ExternalDocRepository.scanDirectory` /
+  `_MobileNotePage` / `kNoteAiAutoCollapseWidth` / `AppPaths.sessionSandboxDir` / `_imageExtensions`。
+
+**下一步 / 遗留**
+
+- **等用户拍板 P1–P7**（宿主形态 / 是否引播放器 / PDF / 产出清单落不落 XML / 删除重命名的边界 /
+  全局资源库 / `attachments/` 默认显隐），然后按 V1（数据层）→ V2（桌面浏览）→ V3（预览）→
+  V4（打通对话）→ V5（移动端）分期实现。
+- 未提交、未打标签；`pubspec.yaml` 仍 **0.9.7+1**。本轮新增两份 `docs/` 文件是工作区里唯一的改动
+  （`.tmp/` 的渲染脚本与截图已删）。
+- 一期**不做**：按轮次分组、视频首帧缩略图、缩略图磁盘缓存、文件监听自动刷新（改为每轮结束重扫）、
+  跨会话聚合。这些都在文档 §2.2 / §11 里挂了号。
+
+---
+
 ## 2026-11-26 · **v0.9.7 修订**：侧栏会话搜索框改样式 + 标签 chip 蓝底无对钩 + 搜索语法弹框
 
 **需求**（用户）

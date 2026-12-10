@@ -695,3 +695,70 @@ data for current backend (SkSL). Found stages: Vulkan
 - 批量 `read_file` 含图片时：`toolImagePaths` 会解析 `paths`，引擎必须把**所有**图片
   一次性交给 `_storeAttachments`（它按 `$messageId-$index` 命名，分批调用会撞名覆盖）；
   部分失败用 `ToolImageAttachment.notes` **追加**正文，别用 `error`（会替换掉整批正文）。
+
+## §39 会话资源查看器（`SessionFilesView`）的三个坑
+
+- **进视图的扫描不在 build 里**：`initState` 只登记一个 post-frame 回调去
+  `SandboxRepository.scan`，首帧是骨架屏。顶栏「资源 n」同理只读
+  `SessionController.producedFileCount`，**任何在 build / didChangeDependencies 里
+  同步遍历目录的写法都会让长会话列表掉帧**（设计文档 §12）。
+- **widget 测试里“点卡片”必须多跑 400ms**：卡片同时绑了 `onTap` + `onDoubleTap`，
+  双抢计时器（300ms）赢不了才会把事件派发给 `onTap` —— 只 `await tester.pump()`
+  一下就去断言右栏元数据会看到 0 个匹配。正确写法：
+  `await tester.tap(card); await tester.pump(const Duration(milliseconds: 400));`。
+- **扫盘是真实 I/O**：测试里的 `await tester.runAsync(() => buildState())` 只搭好磁盘，
+  视图自己的扫描仍要靠「假时钟 pump + runAsync 真实延时」交替推进
+  （`pumpUntilFound`，GOTCHAS §14/§19）。另外卡片高度是
+  `kFilesGridThumbHeight + 46` 算出来的，文字区必须用 `Expanded`——直接给裸 `Column`
+  会「RenderFlex overflowed by 2.0 pixels」，一旦抛异常后面的 `find.text` 全变 0 匹配
+  （看起来像功能坏了，其实是布局炸）。
+- 分组计数是恒等式（`sum(group.count) == 条目数`）：改筛选时**不要**在 widget 里
+  另算一套，去 `models/sandbox_file.dart` 改纯函数（不变量 33）。
+- **内置播放不要再加播放器依赖**：视频/音频走的是**已有的** `webview_all`
+  （`WebViewSession.create(mode: shared)` + `loadRequest(Uri.file(path))`，交给系统
+  WebView 的原生播控）。widget 测试里 `WebViewPlatform.instance` 未注册 →
+  `create()` 返回 null → 必须走「提示卡 + 外部打开」的退化分支（这正是断言点：
+  不许崩、元数据仍可见）。真机注意：Linux 侧同样依赖 `libwebkit2gtk-4.1`
+  （与网页搜索同一前提），缺 gstreamer 插件时某些编码放不出画面 —— 别改成
+  「失败就整页报错」。
+- **Linux 上「内嵌 WebView 播媒体」能把整个进程干掉**（不是 Dart 异常，抓不住）：
+  WebKitGTK 在 `WebCore::GraphicsContextGLTextureMapperGBM::prepareForDisplay()` 里
+  建 GBM EGL display，本机 `eglInitialize()` 返回 `EGL_NOT_INITIALIZED` 时它直接
+  `abort()` —— 日志就是 `Could not create GBM EGL display: EGL_NOT_INITIALIZED.
+  Aborting...` + `Lost connection to device`（NVIDIA 专有驱动 + mesa 无对应 DRI
+  驱动的组合最容易中，`libEGL warning: pci id … driver (null)` 是同族信号）。
+  两层防护，**改这块时别拆**：
+  ① `linux/runner/main.cc` 启动时 `setenv(..., /*overwrite=*/0)` 四个开关
+  （`WEBKIT_DISABLE_DMABUF_RENDERER` / `WEBKIT_DMABUF_RENDERER_DISABLE_GBM` /
+  `WEBKIT_GST_DISABLE_GL_SINK` / `WEBKIT_WEBGL_DISABLE_GBM`）——实测前两个能挡下
+  abort，网上常被推荐的 `WEBKIT_DISABLE_COMPOSITING_MODE` **挡不下**；
+  ② `file_preview_stage.dart` 的「硬崩探针」`kMediaWebViewProbeKey`：建会话前置位、
+  软失败与 `dispose` 清位 ⇒ 位残留 = 上次是硬崩 ⇒ 本次只给提示卡 +「重试内置播放」。
+  另注：Linux 能不能真播出画面取决于系统 GStreamer 解码器（H.264/AAC 要
+  `gstreamer1.0-libav`），缺了是黑屏而不是崩溃，属系统前提。
+- **舞台正文必须有界 + 自带滚动**：覆盖层/弹窗把舞台放在 `Expanded` 里（**有界**高度），
+  直接把 `markdownView()` / `SelectableText` 塞进去必炸
+  `RenderFlex OVERFLOWING (Axis.vertical)`（长 md 必现）——
+  正规写法 `SelectionArea → ConstrainedBox(maxHeight) → SingleChildScrollView → 正文`
+  （compact 限 260，弹窗不限）。
+- **Linux 播不出视频通常是系统缺解码器，不是 bug**：本机 `gst-inspect-1.0` 里
+  `avdec_h264` / `vaapi*` / `openh264` **全部为空**（只剩 aacparse/h264 typefind）
+  ⇒ WebKit 对 H.264/AAC 永远报 `MediaError.code = 4`。要真播得装
+  `gstreamer1.0-libav`；本应用的做法是**说清楚 + 给出口**：`_startProbe` 回读媒体
+  元素状态 → 失败卡 +「用系统播放器打开」（`openWithSystemDefault`，
+  **绕开 `editorCommand`**：拿 `code --goto x.mp4` 开媒体只能算失败）。
+  别再往这里加 `media_kit`/`video_player`；也别用 `editorCommand` 开媒体。
+- **HTML5 视频的「全屏」按钮会把宿主窗口甩进全屏且没有退路**：WebKitGTK 的
+  `enter-fullscreen` 默认处理就是 `gtk_window_fullscreen(宿主窗口)`，而 WebView 的尺寸
+  仍由 Flutter 布局决定 ⇒ 「应用全屏了、视频一点没变大」，且 CSD 头栏在全屏态
+  不显示窗口按钮 ⇒ 回不来。**别指望拦信号**：实测 `g_signal_connect("enter-fullscreen")`
+  里 `g_signal_stop_emission_by_name()` **拦不住**（默认处理已跑）；
+  有效的做法是 `linux/runner/my_application.cc` 的 `on_window_state_event`：
+  看到 `GDK_WINDOW_STATE_FULLSCREEN` 落上就 `gtk_window_unfullscreen()`
+  （视频仍会在自己的 WebView 区域内铺满，再点一次还原）。
+  应用侧的放大/还原走 `_FilesOverlayState._maximized`（头栏
+  `Key('files-overlay-maximize')` / 键盘 `F`；整屏态下 Esc 先还原再关窗）。
+- **预览栏的舞台必须有界**：预览栏外层是 `SingleChildScrollView`（无界高度），
+  `WebViewWidget` / `InteractiveViewer` 塞进去会炸 ——
+  `FilePreviewStage.compact` 下按类型钉死高度（图 230 / 视频 200 / 音频 130），
+  覆盖层在 `Expanded` 里才放开。

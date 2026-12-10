@@ -39,6 +39,30 @@ Future<EditorLaunchResult> openInEditor(String filePath, String command) async {
   }
 }
 
+/// 交给**系统默认程序**打开（不看 `editorCommand`）。
+///
+/// 媒体文件必须走这条：`editorCommand` 通常指向编辑器（`code --goto {file}`），
+/// 拿它开 mp4/mp3 只会得到一个打不开的标签页；而 Linux 上系统 WebView 的解码
+/// 又依赖系统 GStreamer（`gstreamer1.0-libav` 之类经常没装），外部播放器才有解码器。
+Future<EditorLaunchResult> openWithSystemDefault(String path) async {
+  if (!(Platform.isLinux || Platform.isMacOS || Platform.isWindows)) {
+    return const EditorLaunchResult(false, '当前平台不支持外部程序打开');
+  }
+  try {
+    if (Platform.isMacOS) {
+      await Process.start('open', [path], mode: ProcessStartMode.detached);
+    } else if (Platform.isWindows) {
+      await Process.start('cmd', ['/c', 'start', '', path],
+          mode: ProcessStartMode.detached);
+    } else {
+      await Process.start('xdg-open', [path], mode: ProcessStartMode.detached);
+    }
+    return EditorLaunchResult(true, '已交给系统默认程序打开 ${p.basename(path)}');
+  } catch (error) {
+    return EditorLaunchResult(false, '打开失败：$error');
+  }
+}
+
 /// Opens [dirPath] in the system file explorer (Finder / Explorer / xdg-open).
 Future<EditorLaunchResult> openDirectory(String dirPath) async {
   if (!(Platform.isLinux || Platform.isMacOS || Platform.isWindows)) {

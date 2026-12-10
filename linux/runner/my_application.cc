@@ -62,6 +62,25 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+// 媒体元素的「全屏」请求（HTML5 <video> 控件上的那个按钮）在 WebKitGTK 里的
+// 默认处理是 **把宿主 GtkWindow 直接 gtk_window_fullscreen()**：
+// 结果是整个应用被甩进全屏，而 WebView 的尺寸仍由 Flutter 的布局决定（视频
+// 画面一点没变大）；CSD 头栏在全屏态下不显示窗口按钮，于是「回不到原大小」。
+// 本应用没有任何需要全屏的界面，所以这里一律否决宿主窗口的全屏态：
+// 视频只会在它自己的 WebView 区域里铺满，窗口尺寸不动，再点一次即还原。
+static gboolean on_window_state_event(GtkWidget* widget,
+                                      GdkEvent* event,
+                                      gpointer user_data) {
+  (void)user_data;
+  GdkEventWindowState* state = reinterpret_cast<GdkEventWindowState*>(event);
+  if ((state->changed_mask & GDK_WINDOW_STATE_FULLSCREEN) != 0 &&
+      (state->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0) {
+    gtk_window_unfullscreen(GTK_WINDOW(widget));
+  }
+  // FALSE = 继续把事件交给 GTK / FlView 处理。
+  return FALSE;
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -106,6 +125,9 @@ static void my_application_activate(GApplication* application) {
   }
 
   gtk_window_set_default_size(window, 1280, 720);
+  // 否决来自 WebView 的宿主窗口全屏（见 on_window_state_event 上方注释）。
+  g_signal_connect(window, "window-state-event",
+                   G_CALLBACK(on_window_state_event), nullptr);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(

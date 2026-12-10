@@ -38,6 +38,7 @@ import '../widgets/message_bubble.dart';
 import '../widgets/model_picker.dart';
 import '../widgets/reasoning_toggles.dart';
 import '../widgets/project_dialog.dart';
+import '../widgets/session_files_view.dart';
 import '../widgets/session_info_dialog.dart';
 import '../widgets/task_session_view.dart';
 import '../widgets/system_prompt_config.dart';
@@ -2359,7 +2360,12 @@ class _SessionTile extends StatelessWidget {
       subtitle: session.tags.isEmpty
           ? null
           : _TagBadges(tags: session.tags, onTagToggle: onTagToggle),
-      trailing: _SessionMenu(session: session, state: context.read<AppState>()),
+      trailing: _SessionMenu(
+        session: session,
+        state: context.read<AppState>(),
+        // 第二入口：先选中会话，再请它切到资源视图。
+        onShowFiles: onTap,
+      ),
       onTap: onTap,
     );
   }
@@ -2413,10 +2419,17 @@ class _TagBadges extends StatelessWidget {
 }
 
 class _SessionMenu extends StatelessWidget {
-  const _SessionMenu({required this.session, required this.state});
+  const _SessionMenu({
+    required this.session,
+    required this.state,
+    this.onShowFiles,
+  });
 
   final Session session;
   final AppState state;
+
+  /// 选中该会话（侧栏行的 onTap）；为空时「产出文件」只做请求。
+  final VoidCallback? onShowFiles;
 
   @override
   Widget build(BuildContext context) {
@@ -2432,6 +2445,7 @@ class _SessionMenu extends StatelessWidget {
         PopupMenuItem(value: 'clone_first', child: Text('克隆（含首次对话）')),
         PopupMenuItem(value: 'clone_full', child: Text('克隆（完整会话）')),
         PopupMenuItem(value: 'edit_xml', child: Text('用编辑工具打开')),
+        PopupMenuItem(value: 'files', child: Text('产出文件')),
         PopupMenuItem(value: 'open_dir', child: Text('打开工作目录')),
         PopupMenuItem(value: 'archive', child: Text('归档')),
         PopupMenuItem(value: 'delete', child: Text('删除')),
@@ -2475,6 +2489,11 @@ class _SessionMenu extends StatelessWidget {
       case 'open_dir':
         final result = await openDirectory(session.sandbox);
         if (context.mounted) _toast(context, result.message);
+      case 'files':
+        // 一次性请求：面板已挂载时在 _onChange 里消费，未挂载时由
+        // initState 消费（不新增路由，P1）。
+        state.controllerFor(session.id).requestFilesView();
+        onShowFiles?.call();
       case 'archive':
         await state.setSessionArchived(session.id, true);
         if (context.mounted) _toast(context, '已归档会话');
@@ -2725,6 +2744,10 @@ class _ProjectFolderPicker extends StatelessWidget {
 
 /// Chat panel for one session: header, message list, live stream, input.
 ///
+/// 会话主区的视图（对话 / 产出文件）。资源查看器不新增路由、不新增侧栏
+/// Tab（设计文档 §5.2 / P1），只是同一个 `SessionChatPanel` 的另一个视图。
+enum _ChatPanelView { chat, files }
+
 /// The panel is addressed by [sessionId] and always mirrors the live instance
 /// held by [AppState] — so re-opening a session (including a project session)
 /// shows the persisted conversation instead of a stale/empty copy.
@@ -2775,14 +2798,54 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
   bool _wasRunning = false;
   bool _autoNaming = false;
 
+  /// 主区视图：对话 ⇄ 产出文件（P1：同一个面板的两个视图，不新增路由）。
+  _ChatPanelView _view = _ChatPanelView.chat;
+
   @override
   void initState() {
     super.initState();
     _controller = _build();
+    // 第二入口：侧栏「更多操作 → 产出文件」可能在本面板挂载前就发了请求。
+    if (_controller?.filesViewRequested == true) {
+      _controller!.clearFilesViewRequest();
+      _view = _ChatPanelView.files;
+    }
     if (widget.taskId != null) {
       WidgetsBinding.instance
           .addPostFrameCallback((_) => _maybeStartTask());
     }
+    // 顶栏胶囊的计数走缓存：没扫过就后台补扫一次（build 里绝不扫盘）。
+    if (_controller?.producedFileCount == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _refreshFileCount());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SessionChatPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 切会话复位成对话视图（面板通常带 session.id 的 key 重建，这里是兼容路径）。
+    if (widget.sessionId != oldWidget.sessionId) {
+      _controller?.clearFilesViewRequest();
+      _view = _ChatPanelView.chat;
+    }
+  }
+
+  /// 扫一次产出文件数，回填 [SessionController.producedFileCount] 缓存。
+  ///
+  /// 只看磁盘 stat；扫不出来（无目录 / 不可读）记 0，胶囊只做计数——
+  /// 真实错误文案由资源视图的空态给。
+  Future<void> _refreshFileCount() async {
+    final controller = _controller;
+    final session = controller?.session;
+    if (controller == null || session == null) return;
+    if (session.sandbox.trim().isEmpty) {
+      controller.setProducedFileCount(0);
+      return;
+    }
+    final scan =
+        await context.read<AppState>().sandboxRepository.scan(session.sandbox);
+    if (!mounted) return;
+    controller.setProducedFileCount(scan.error == null ? scan.files.length : 0);
   }
 
   /// 打开一个「新任务」（该任务项下还没有 assistant 回复）时，询问用户是否
@@ -2893,6 +2956,11 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
 
   void _onChange() {
     if (!mounted) return;
+    // 「更多操作 → 产出文件」的一次性请求（面板已挂载时走这里）。
+    if (_controller?.filesViewRequested == true) {
+      _controller!.clearFilesViewRequest();
+      _view = _ChatPanelView.files;
+    }
     setState(() {});
     final running = _controller?.isRunning ?? false;
     // When the stream ends, the assistant message switches from plain streaming
@@ -3091,9 +3159,25 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
             const Divider(height: 1),
           ],
           if (widget.showHeader) ...[
-            _Header(controller: controller, showControls: widget.mobileLayout),
+            _Header(
+              controller: controller,
+              showControls: widget.mobileLayout,
+              onShowFiles: () => setState(() => _view = _ChatPanelView.files),
+            ),
             const Divider(height: 1),
           ],
+          if (_view == _ChatPanelView.files)
+            Expanded(
+              child: SessionFilesView(
+                key: ValueKey('files-${session.id}'),
+                sandbox: session.sandbox,
+                onBack: () => setState(() => _view = _ChatPanelView.chat),
+                // 引用到对话：走输入卡已有的暂存通道（不变量 26/27，不复制）。
+                onStage: (path) => _inputKey.currentState?.stagePaths([path]),
+                onCountChanged: controller.setProducedFileCount,
+              ),
+            )
+          else
           Expanded(
             child: Center(
               child: ConstrainedBox(
@@ -3327,12 +3411,19 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.controller, this.showControls = false});
+  const _Header({
+    required this.controller,
+    this.showControls = false,
+    this.onShowFiles,
+  });
 
   final SessionController controller;
 
   /// 移动端布局：模型选择与思考开关并入本面板（输入栏没有横向空间）。
   final bool showControls;
+
+  /// 切到资源视图；为空时不渲染入口胶囊（单测直接挂 `_Header` 的场景）。
+  final VoidCallback? onShowFiles;
 
   @override
   Widget build(BuildContext context) {
@@ -3362,6 +3453,8 @@ class _Header extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              // 「资源 n」胶囊：常驻（n=0 不带数字），计数只读缓存、绝不扫盘。
+              if (onShowFiles != null) _FilesPill(controller: controller, onTap: onShowFiles!),
             ],
           ),
           const SizedBox(height: 4),
@@ -3415,6 +3508,71 @@ class _Header extends StatelessWidget {
 /// 显示的是**会话本轮实际生效**的等级（`SessionController.effectiveShellBaseLevel`）：
 /// 在红色提级框里点「确认并发送」后，本轮立刻变成 3 级对应的图标，本轮结束
 /// （用户又能发送新消息时）自动回到 2 级。悬停（移动端长按）给出说明。
+/// 顶栏第一行右侧的「资源 n」入口胶囊（设计文档 §5.1）。
+///
+/// 常驻：`n == 0` 只显示「资源」（空态也要有门）；计数读
+/// [SessionController.producedFileCount] 缓存，本 widget 不碰文件系统。
+class _FilesPill extends StatelessWidget {
+  const _FilesPill({required this.controller, required this.onTap});
+
+  final SessionController controller;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final count = controller.producedFileCount ?? 0;
+    final session = controller.session;
+    return Tooltip(
+      message: '本会话的产出文件（$count 个）· '
+          '${session?.sandbox.isEmpty ?? true ? '未设工作目录' : session!.sandbox}',
+      child: Material(
+        key: const Key('chat-files-toggle'),
+        color: theme.colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: SizedBox(
+            height: 26,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.folder_outlined,
+                      size: 14, color: theme.colorScheme.onSurfaceVariant),
+                  const SizedBox(width: 4),
+                  Text('资源',
+                      style: theme.textTheme.labelMedium
+                          ?.copyWith(color: theme.colorScheme.onSurface)),
+                  if (count > 0) ...[
+                    const SizedBox(width: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primary,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '$count',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ShellLevelIcon extends StatelessWidget {
   const _ShellLevelIcon({required this.baseLevel, this.escalated = false});
 
