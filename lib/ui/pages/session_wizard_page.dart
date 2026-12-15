@@ -264,7 +264,19 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
     // matches exactly one item.
     final providerModels = state.providerById(_providerId).models;
     return Scaffold(
-      appBar: AppBar(title: const Text('新建会话')),
+      appBar: AppBar(
+        title: const Text('新建会话'),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: TextButton(
+              key: const Key('session-wizard-create-top'),
+              onPressed: _finish,
+              child: const Text('创建'),
+            ),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

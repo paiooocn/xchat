@@ -1,5 +1,31 @@
 # STATE — 进度交接
 
+## 2026-12-10 · **新建会话页页顶右侧加「创建」按钮**
+
+**需求**（用户）：新建会话页（`SessionWizardPage`）不改动任何设置时也要拖到底部点「创建」，
+不方便 ⇒ 在页顶右侧加一个「创建」按钮。
+
+**做了什么**：`lib/ui/pages/session_wizard_page.dart` 的 `AppBar` 加 `actions`：
+`TextButton(Key('session-wizard-create-top'), onPressed: _finish, child: Text('创建'))`，
+与页底 `FilledButton(onPressed: _finish, child: Text('创建'))` 完全等效。
+用 `TextButton` 而非 `FilledButton`：既有测试用 `find.widgetWithText(FilledButton, '创建')`
+定位页底按钮，这样不产生歧义。
+
+**改了哪些文件**：`lib/ui/pages/session_wizard_page.dart`、`FEATURES.md`（创建向导行）、
+`.memory/STATE.md`。版号 `0.10.1+1` → **`0.10.2+1`**（`dist/bump_version.sh -m 0.10.2 -c`），
+已提交，**按用户要求未打标签、未推送、未跑测试/analyze**。
+
+**怎么验证**
+```sh
+flutter analyze --no-pub lib test
+flutter test --no-pub test/session_wizard_prompt_test.dart
+```
+真机：打开新建会话页 → 右上角出现「创建」→ 直接点它即建会话并回到会话页（与页底按钮一致）。
+
+**下一步 / 遗留**：无（无设置改动时直接创建；要改设置仍可在页面里改完再点页顶按钮）。
+
+---
+
 ## 2026-12-10 · **release: v0.10.1（扩展应用 E1–E3 整批提交）**
 
 - 版号 `0.10.0+1` → **`0.10.1+1`**（`dist/bump_version.sh -m 0.10.1 -c`：
