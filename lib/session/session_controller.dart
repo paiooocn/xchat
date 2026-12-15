@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../agent/agent_engine.dart';
 import '../agent/agent_events.dart';
+import '../agent/mcp/extension_hub.dart';
 import '../core/ids.dart';
 import '../data/session_repository.dart';
 import '../models/app_config.dart';
@@ -26,6 +27,10 @@ class SessionController extends ChangeNotifier {
   final SessionRepository repository;
   final AppConfig config;
   final ProviderConfig Function(String providerId) providerResolver;
+
+  /// 扩展应用运行时（由 `AppState` 注入，所有会话共享一份连接）。
+  /// 为空则会话只能调内置工具。
+  ExtensionHub? extensions;
 
   /// Set by the UI to ask the user before running a tool. Returns `true` to
   /// allow, `false` to deny. The optional note explains why approval was asked.
@@ -442,6 +447,7 @@ class SessionController extends ChangeNotifier {
       onApproval: approvalHandler,
       taskId: taskId,
       shellBaseLevelOverride: _shellBaseLevelOverride,
+      extensions: extensions,
     );
     _engine = engine;
 

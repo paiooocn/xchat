@@ -5,25 +5,33 @@
 #
 # 生成方式: dart run tool/gen_memory_index.dart
 meta:
-  generated_at: "2026-12-10 11:12"
-  git_sha: "ce372a1"
+  generated_at: "2026-12-15 16:15"
+  git_sha: "b3c643b"
   generator: "tool/gen_memory_index.dart"
   module_count: 15
-  file_count: 160
-  line_count: 46524
+  file_count: 169
+  line_count: 54614
 
 modules:
   - id: "agent"
     path: "lib/agent"
-    lines: 747
+    lines: 1979
     deps: ["core", "data", "llm", "models", "pkg.llm_api"]
     files:
       - path: "lib/agent/agent_engine.dart"
-        lines: 645
+        lines: 683
         symbols: ["AgentEngine"]
       - path: "lib/agent/agent_events.dart"
         lines: 102
         symbols: ["AgentEvent", "AgentRoundStarted", "AgentReasoningDelta", "AgentContentDelta", "AgentToolCallStarted", "AgentToolCallArgumentsDelta", "AgentToolResult", "AgentAssistantCompleted", "AgentContinueDecision", "AgentUsageUpdated", "AgentError", "AgentFinished", "AgentStopped"]
+      - path: "lib/agent/mcp/extension_hub.dart"
+        lines: 829
+        doc: "扩展应用的运行时：**连接管理 + 把扩展工具注册成 Agent 工具**。"
+        symbols: ["ExtensionCallRecord", "ExtensionLive", "ExtensionToolBundle", "ExtensionSyncResult", "ExtensionHub"]
+      - path: "lib/agent/mcp/mcp_client.dart"
+        lines: 365
+        doc: "MCP 会话：对 [`mcp_dart`](https://pub.dev/packages/mcp_dart) 的一层薄封装。"
+        symbols: ["McpSession", "McpContent", "McpToolOutcome", "McpException", "flattenToolText", "toolInputSchema"]
   - id: "agent.tools"
     path: "lib/agent/tools"
     lines: 3450
@@ -72,7 +80,7 @@ modules:
         symbols: ["SyncPairTarget", "SyncFailure", "SyncService"]
   - id: "core"
     path: "lib/core"
-    lines: 1645
+    lines: 1657
     deps: ["models", "pkg.llm_api"]
     files:
       - path: "lib/core/app_activity.dart"
@@ -82,7 +90,7 @@ modules:
         lines: 33
         doc: "应用显示名的**唯一来源**。"
       - path: "lib/core/app_paths.dart"
-        lines: 370
+        lines: 382
         symbols: ["AppPaths"]
       - path: "lib/core/app_version.dart"
         lines: 14
@@ -116,7 +124,7 @@ modules:
         symbols: ["applyWindowSize"]
   - id: "data"
     path: "lib/data"
-    lines: 2216
+    lines: 2518
     deps: ["core", "data.xml", "models"]
     files:
       - path: "lib/data/atomic_file.dart"
@@ -131,6 +139,10 @@ modules:
       - path: "lib/data/expertise_repository.dart"
         lines: 140
         symbols: ["ExpertiseRepository"]
+      - path: "lib/data/extension_repository.dart"
+        lines: 302
+        doc: "扩展应用的读写层：定义（`apps.json`）与密钥保管库（`vault.json`）。"
+        symbols: ["ExtensionStore", "ExtensionLeakHit", "ExtensionLeakReport", "ExtensionRepository"]
       - path: "lib/data/external_doc_repository.dart"
         lines: 213
         symbols: ["isTransientCopyPath", "ExternalDocRepository"]
@@ -215,7 +227,7 @@ modules:
         lines: 77
   - id: "models"
     path: "lib/models"
-    lines: 5432
+    lines: 7643
     deps: ["core"]
     files:
       - path: "lib/models/agent_mode.dart"
@@ -223,7 +235,7 @@ modules:
         doc: "Session execution mode controlling when tool calls require approval."
         symbols: ["AgentMode", "requiresApproval"]
       - path: "lib/models/app_config.dart"
-        lines: 613
+        lines: 617
         symbols: ["clampShellBaseLevel", "ContinueMode", "AppConfig"]
       - path: "lib/models/archive_group.dart"
         lines: 141
@@ -235,6 +247,14 @@ modules:
         lines: 161
         doc: "系统提示词的两种配置方式（会话模板）。"
         symbols: ["SystemPromptMode", "Expertise", "sortExpertiseLibrary", "composeExpertisePrompt", "selectedExpertises", "hasUsableExpertiseSelection"]
+      - path: "lib/models/extension_app.dart"
+        lines: 952
+        doc: "扩展应用（外部 API / MCP）的数据模型与**纯逻辑**。"
+        symbols: ["ExtensionKind", "ExtensionStatus", "EnvSlot", "HttpParamSpec", "ExtensionToolState", "ExtensionApp", "sanitizeExtensionSlug", "extensionToolModelName", "scanVarRefs", "SlotResolution", "applyVarTemplate", "ExtensionVarMissing", "isSecretLikeField", "dropSecretArguments", "descriptionMentionsSecret", "redactSecrets", "maskSecret"]
+      - path: "lib/models/extension_http.dart"
+        lines: 316
+        doc: "HTTP API 封装的**纯逻辑**：schema 生成、请求构建、host allowlist（I6）。"
+        symbols: ["HttpApiException", "httpToolInputSchema", "httpHostAllowlist", "resolveHttpHeaders", "HttpRequestSpec"]
       - path: "lib/models/external_doc.dart"
         lines: 108
         doc: "外部 Markdown 文件（笔记目录之外、用户磁盘上的 `.md`）。"
@@ -242,6 +262,14 @@ modules:
       - path: "lib/models/extract_script.dart"
         lines: 266
         symbols: ["UrlMatcher", "ExtractScript"]
+      - path: "lib/models/http_api_doc_import.dart"
+        lines: 466
+        doc: "**从接入文档创建 HTTP API 封装**（纯逻辑）。"
+        symbols: ["HttpDocSecret", "HttpApiDocImport", "parseHttpApiDoc"]
+      - path: "lib/models/mcp_config_import.dart"
+        lines: 473
+        doc: "从 `mcp.json`（Claude Desktop / Cursor 格式）导入扩展（E2）。"
+        symbols: ["McpImportSecret", "McpImportEntry", "McpImportResult", "parseMcpJson", "extractableSecretValue", "snakeUpper", "sanitizeVarName"]
       - path: "lib/models/memory_status.dart"
         lines: 37
         symbols: ["MemoryStatus"]
@@ -427,30 +455,30 @@ modules:
         symbols: ["TransportRequest", "TransportResponse", "HttpTransport"]
   - id: "session"
     path: "lib/session"
-    lines: 673
+    lines: 679
     deps: ["agent", "core", "data", "models"]
     files:
       - path: "lib/session/session_controller.dart"
-        lines: 568
+        lines: 574
         symbols: ["SessionController"]
       - path: "lib/session/session_ops.dart"
         lines: 105
         symbols: ["SessionOps"]
   - id: "state"
     path: "lib/state"
-    lines: 1499
-    deps: ["core", "data", "llm", "models", "pkg.llm_api", "session"]
+    lines: 1666
+    deps: ["agent", "agent.tools", "core", "data", "llm", "models", "pkg.llm_api", "session"]
     files:
       - path: "lib/state/app_state.dart"
-        lines: 1396
+        lines: 1563
         symbols: ["AppState"]
       - path: "lib/state/approval_center.dart"
         lines: 103
         symbols: ["ApprovalRequest", "ApprovalCenter"]
   - id: "ui.pages"
     path: "lib/ui/pages"
-    lines: 12715
-    deps: ["agent.tools", "app", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.theme", "ui.widgets", "util"]
+    lines: 16436
+    deps: ["agent", "agent.tools", "app", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.theme", "ui.widgets", "util"]
     files:
       - path: "lib/ui/pages/archive_page.dart"
         lines: 262
@@ -461,11 +489,14 @@ modules:
       - path: "lib/ui/pages/expertise_page.dart"
         lines: 431
         symbols: ["ExpertisePage", "ExpertiseEditPage"]
+      - path: "lib/ui/pages/extensions_page.dart"
+        lines: 3645
+        symbols: ["ExtensionsPage", "ExtensionDetailView", "ExtensionDetailPage", "ExtensionEditorPage"]
       - path: "lib/ui/pages/font_test_page.dart"
         lines: 219
         symbols: ["showFontTestDialog", "FontTestPanel"]
       - path: "lib/ui/pages/home_page.dart"
-        lines: 4074
+        lines: 4095
         symbols: ["HomePage", "SessionChatPanel"]
       - path: "lib/ui/pages/notes_panel.dart"
         lines: 1174
@@ -492,10 +523,10 @@ modules:
         lines: 823
         symbols: ["SyncPage"]
       - path: "lib/ui/pages/template_wizard_page.dart"
-        lines: 618
+        lines: 645
         symbols: ["TemplateWizardPage"]
       - path: "lib/ui/pages/templates_page.dart"
-        lines: 436
+        lines: 464
         symbols: ["TemplatesPage"]
       - path: "lib/ui/pages/tools_page.dart"
         lines: 838
@@ -517,8 +548,8 @@ modules:
         symbols: ["AppTheme"]
   - id: "ui.widgets"
     path: "lib/ui/widgets"
-    lines: 8997
-    deps: ["core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.pages", "ui.theme", "util"]
+    lines: 9436
+    deps: ["agent", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.pages", "ui.theme", "util"]
     files:
       - path: "lib/ui/widgets/brand_mark.dart"
         lines: 100
@@ -568,6 +599,10 @@ modules:
       - path: "lib/ui/widgets/reasoning_toggles.dart"
         lines: 122
         symbols: ["ReasoningToggles"]
+      - path: "lib/ui/widgets/session_extensions_pill.dart"
+        lines: 439
+        doc: "会话内的扩展可见性："
+        symbols: ["SessionExtensionEntry", "SessionExtensionsPill", "SessionExtensionsNotice"]
       - path: "lib/ui/widgets/session_files_view.dart"
         lines: 1906
         symbols: ["FilesViewMode", "SessionFilesView"]
@@ -636,6 +671,18 @@ tests:
   - path: "test/expertise_test.dart"
     lines: 228
     cases: 13
+  - path: "test/extension_app_test.dart"
+    lines: 250
+    cases: 22
+  - path: "test/extension_http_test.dart"
+    lines: 294
+    cases: 10
+  - path: "test/extension_hub_test.dart"
+    lines: 766
+    cases: 23
+  - path: "test/extensions_page_test.dart"
+    lines: 486
+    cases: 7
   - path: "test/external_doc_test.dart"
     lines: 264
     cases: 19
@@ -657,6 +704,9 @@ tests:
   - path: "test/home_quick_config_test.dart"
     lines: 215
     cases: 5
+  - path: "test/http_api_doc_import_test.dart"
+    lines: 191
+    cases: 8
   - path: "test/index_repository_test.dart"
     lines: 68
     cases: 3
@@ -669,6 +719,12 @@ tests:
   - path: "test/math_render_test.dart"
     lines: 146
     cases: 6
+  - path: "test/mcp_import_test.dart"
+    lines: 134
+    cases: 5
+  - path: "test/mcp_remote_test.dart"
+    lines: 147
+    cases: 3
   - path: "test/memory_protocol_test.dart"
     lines: 128
     cases: 16
@@ -741,6 +797,12 @@ tests:
   - path: "test/search_filter_test.dart"
     lines: 219
     cases: 28
+  - path: "test/session_extension_wiring_test.dart"
+    lines: 215
+    cases: 1
+  - path: "test/session_extensions_pill_test.dart"
+    lines: 227
+    cases: 2
   - path: "test/session_files_view_test.dart"
     lines: 765
     cases: 20

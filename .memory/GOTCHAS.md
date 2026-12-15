@@ -762,3 +762,92 @@ data for current backend (SkSL). Found stages: Vulkan
   `WebViewWidget` / `InteractiveViewer` 塞进去会炸 ——
   `FilePreviewStage.compact` 下按类型钉死高度（图 230 / 视频 200 / 音频 130），
   覆盖层在 `Expanded` 里才放开。
+
+## §40 扩展应用（MCP）：依赖、密钥与测试的坑
+
+- **别拿一次 `curl` 失败当「没网」的结论**：本机 `HTTP(S)_PROXY=127.0.0.1:7890` 是活的，
+  我第一次用 `ss -ltnp | grep ... | head` 看监听时被 `head` 截掉了那行，又赶上代理进程当时
+  没接上，于是判成「装不到 `mcp_dart`」并写了一版自研 JSON-RPC 客户端（已删）。
+  正确的判定：`curl -sS -m 20 -o /dev/null -w '%{http_code}' https://pub.dev/api/packages/<pkg>`
+  + `ss -ltn | grep <port>`（**不要**加 head），必要时再 `env -u HTTPS_PROXY curl` 试直连。
+- **协议只在 `lib/agent/mcp/mcp_client.dart` 里碰 `mcp_dart`**：它把 SDK 收窄成 `McpSession`
+  门面（`listTools/callTool/ping/close/isClosed/serverName/pid`）。上层（hub、页面、存档）
+  一律用门面与 `Map<String, Object?>`，别到处 `import 'package:mcp_dart/...'` —— 换版本时
+  只有一个文件要动。`stderrMode` 必须是 `normal`（默认 `inheritStdio` 会把 server 噪声直接
+  打进我们的控制台，且拿不到 stderr 做诊断）。
+- **`mcp_dart` 不暴露子进程 pid**（只写它自己的日志）⇒ 详情状态条不显示 PID；
+  「残留进程检出/清理」要另做（扫进程表或自己记账），别假装拿到了。
+- SDK 会先探 `server/discover`（新协议）再回落老 `initialize`：**别**为了「简单」把
+  `protocol` 钉死成某一个版本，现网大量 stdio server 还是 2024/2025 流程。
+  server 反向请求（sampling / elicitation / roots）由 SDK 自己回 method-not-found，
+  我们注册空 `ClientCapabilities` 即可 —— 不要手写协议去回 -32601（那版代码就是这么来的）。
+- **单测别起真进程**：注入点是 `ExtensionHub.sessionFactory`，返回一个实现 `McpSession` 的
+  假会话即可（`test/extension_hub_test.dart` 的 `_FakeSession`）。真链路只留一条集成用例：
+  用 python 写个百来行的假 MCP server 交给 `openStdioSession` 跑（找不到 python3 就 skip），
+  它同时验到「密钥进了子进程 env」与「结果文本被脱敏」。
+  用完必须 `await hub.disconnect(app)`，否则 5 分钟的空闲回收 Timer 触发
+  「A Timer is still pending even after the widget tree was disposed」把用例判失败。
+- 测这一页要 `tester.view.physicalSize = Size(1600, 1200)`（双栏断点 1100），否则详情不渲染；
+  点「同步工具清单 / 保存」这类走真实 I/O 的按钮必须**交替推进** `pump(Duration)` +
+  `runAsync(Future.delayed)`（§14 同一坑），只用 `pumpAndSettle` 会停在加载态。
+- 审批下拉只写「N 级」+ Tooltip：把「2 · 普通/自动审批」塞进 116px 的下拉会 RenderFlex 溢出
+  （第一版就炸在这）。
+- 「已配置」判定用 `slotValueIsConfigured`（去空白非空），不要用「键存在」——空串会换来一次
+  难排查的外部 401。
+
+### §40 追加（E2/E3 实现时踩到的）
+
+- **远程 MCP 用 Streamable HTTP 优先、legacy SSE 回落**：SDK 的 `StreamableHttpClientTransport`
+  可以吃 `application/json` 响应（不必 SSE）；本地测试用 `HttpServer` 直接回 JSON-RPC 就行
+  （通知回 202、GET 回 405、未知 method 回 -32601 即可走完 `server/discover` 回落）。
+  `SseClientTransport` 已标 `@Deprecated`，用它的两行都要 `// ignore: deprecated_member_use`。
+- **URL 模板里的 `{param}` 要分两段替换**：path 段用 path 参数（`Uri.encodeComponent`，`/` 也编码），
+  查询串里的 `?lang={lang}` 用 query 参数（`Uri.encodeQueryComponent`）。只在整串上替换会把
+  `?lang={lang}` 当成「路径占位没有取值」报错（第一版就是这样挂的）。
+- **手工拼 URL 模板时别用 `Uri.replace(queryParameters:)`**：它会把 `${VAR}` 的 `{` `}` 百分号编码，
+  `scanVarRefs` 就扫不到了（`mcp.json` 导入的查询串改写就是手工拼串保字面量）。
+- **`ListTile` / `CheckboxListTile` 不能直接放有背景色的 `Container`**：debug 断言
+  「ListTile background color or ink splashes may be invisible」——里面套一层
+  `Material(color: Colors.transparent)`。导入向导的预览卡片踩过一次。
+- **`ExtensionToolState.name` 不是 final**（HTTP 封装接口名要在编辑器里改）；改之前是 final，
+  编辑器里一赋值就 `assignment_to_final`。
+- **`extensions_page.dart` 里同形方法结尾有两处**（`_promptSlotName` / `_askEnvName` 都是
+  `if (ok != true) return null; return controller.text.trim().toUpperCase(); } }`）：用 `edit_file`
+  锚定尾部插入新方法时选错了会把方法插进 `ExtensionDetailView`（`setState` / `_draft` 全红）。
+  插大段方法时锚点带上方法名。
+- 测试：远程传输用 `test/mcp_remote_test.dart` 的真 `HttpServer`；hub 的 HTTP 封装用本地
+  `HttpServer` 验 Header / 路径编码 / body 合并 / 结果脱敏；导入用纯逻辑
+  `test/mcp_import_test.dart` + 页面级 `extensions_page_test.dart` 一例。
+
+- **二进制响应的判据别用 `contains('xml')`**：xlsx 的 MIME 是
+  `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`，里面有 `openxmlformats`
+  ⇒ 会被误判成「文本 XML」。要用精确/后缀匹配（`startsWith('text/')`、`== application/xml`、
+  `endsWith('+xml')` 等）。`_callHttp` 里这一条踩过一次（导出 XLSX 回了一堆乱码）。
+- **从接入文档解析时的主机标签**：`api.demo.com` 首段是 `api`（通用词），槽位名要跳过
+  `api/www/mcp/open/app/rest/v1/gateway/gw` 再取下一段（→ `DEMO_API_KEY`）；
+  `问卷web` 的 ascii 部分是 `web`（也通用）⇒ slug 退到主机首段（`qua`）。
+- 测解析器时**直接贴用户给的那份文档原文**当 fixture（`test/http_api_doc_import_test.dart`）——
+  比手写「理想格式」有用：真实文档有「第一步（必做）」、中文括注、`典型流程` 里的裸写 URL
+  （没有 method，不能被当成端点）、`body: 上面…的响应体`（不是 JSON，不能生成 body 参数）。
+- **「带背景色的 Container 里别放 ListTile 家族」要当硬规矩**：`SwitchListTile.adaptive`
+  也算。同一个断言在本页踩过三次：mcp.json 导入预览（CheckboxListTile）、HTTP 封装接口卡
+  的「启用」开关、编辑器槽位行的「密钥/必需」开关。修法：套 `Material(color: transparent)`
+  或直接换成 `Row(Text + Switch/Checkbox)`（后者还更省宽度）；回归用例
+  `extensions_page_test.dart` 的「一键填充后不报错」会在 640 宽窗口里检查 `takeException()`。
+- **编辑器里的行不要用「固定像素宽 + 下拉框 + 图标」拼死宽度**：窗口窄一点就
+  `RenderFlex overflowed by 11/0.86/19 pixels`。接口卡头行 / 参数行全部改成
+  `Expanded(flex:)` 吃弹性宽度，`DropdownButtonFormField` 加 `isExpanded: true`，
+  图标按钮 `visualDensity: compact + constraints.tightFor(32,32)`。
+
+- **接线漏一整行：`AppState.controllerFor` 没给 `SessionController.extensions` 赋值** ⇒
+  `AgentEngine.extensions == null` ⇒ 会话 `<tools>` 里勾了扩展工具模型也看不到、不会调用
+  （用户实测「扩展应用:问卷web, 列出所有问卷」没有 tool_call）。E1–E3 的测试都只测了
+  `hub.buildTools(...)` 与页面，**没测过「会话发一轮 → 模型收到 tools → 调扩展」的整条链**。
+  回归用例 `test/session_extension_wiring_test.dart`：本地 `HttpServer` 同时演假 OpenAI
+  （`/v1/chat/completions` SSE，第一轮回 tool_calls、第二轮回最终文本）与假问卷 API，
+  `controllerFor(session.id)` 后直接 `controller.send(...)`，断言 `controller.extensions != null`、
+  请求 `tools` 里有扩展工具、扩展被真的 HTTP 调用（带注入的 `X-API-Key`）、工具结果回给模型。
+  两个测试坑：① `test/session_extension_wiring_test.dart` **不能**调
+  `TestWidgetsFlutterBinding.ensureInitialized()`（它把 `HttpOverrides.global` 换成假客户端，
+  真实请求全 400）；② `HttpResponse.write` 写中文要先 `add(utf8.encode(...))`（否则
+  `Invalid argument (string): Contains invalid characters`）。

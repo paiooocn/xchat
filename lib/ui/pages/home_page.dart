@@ -39,6 +39,7 @@ import '../widgets/model_picker.dart';
 import '../widgets/reasoning_toggles.dart';
 import '../widgets/project_dialog.dart';
 import '../widgets/session_files_view.dart';
+import '../widgets/session_extensions_pill.dart';
 import '../widgets/session_info_dialog.dart';
 import '../widgets/task_session_view.dart';
 import '../widgets/system_prompt_config.dart';
@@ -54,6 +55,7 @@ import '../theme/app_theme.dart';
 import 'archive_page.dart';
 import 'compress_prompts_page.dart';
 import 'expertise_page.dart';
+import 'extensions_page.dart';
 import 'orphans_page.dart';
 import 'providers_page.dart';
 import 'session_wizard_page.dart';
@@ -847,6 +849,13 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             PopupMenuItem(
+              value: 'extensions',
+              child: _MoreMenuItem(
+                icon: Icons.extension_outlined,
+                label: '扩展应用',
+              ),
+            ),
+            PopupMenuItem(
               value: 'pip',
               child: _MoreMenuItem(
                 icon: Icons.inventory_2_outlined,
@@ -938,6 +947,10 @@ class _HomePageState extends State<HomePage> {
       case 'tools':
         Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const ToolsPage()),
+        );
+      case 'extensions':
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const ExtensionsPage()),
         );
       case 'pip':
         Navigator.of(context).push(
@@ -2446,6 +2459,7 @@ class _SessionMenu extends StatelessWidget {
         PopupMenuItem(value: 'clone_full', child: Text('克隆（完整会话）')),
         PopupMenuItem(value: 'edit_xml', child: Text('用编辑工具打开')),
         PopupMenuItem(value: 'files', child: Text('产出文件')),
+        PopupMenuItem(value: 'extensions', child: Text('扩展应用工具')),
         PopupMenuItem(value: 'open_dir', child: Text('打开工作目录')),
         PopupMenuItem(value: 'archive', child: Text('归档')),
         PopupMenuItem(value: 'delete', child: Text('删除')),
@@ -2494,6 +2508,9 @@ class _SessionMenu extends StatelessWidget {
         // initState 消费（不新增路由，P1）。
         state.controllerFor(session.id).requestFilesView();
         onShowFiles?.call();
+      case 'extensions':
+        // 会话级裁剪：勾选即写进 session.tools（`<tools>` 仍是唯一依据）。
+        await showExtensionToolsDialog(context, state, session);
       case 'archive':
         await state.setSessionArchived(session.id, true);
         if (context.mounted) _toast(context, '已归档会话');
@@ -3237,6 +3254,8 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
                     }
                   : null,
             ),
+          // 缺密钥 / 配置不全时的「去配置」失败卡（只在本会话真的选了相关工具时出现）。
+          SessionExtensionsNotice(session: session),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: InputArea(
@@ -3244,6 +3263,8 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
               running: controller.isRunning,
               // 任务勾了「完成」→ 锁定发送；取消勾选立即恢复。
               sendLocked: taskDone,
+              // 输入栏「扩展 n」胶囊（本会话启用的扩展 + 会话级临时停用）。
+              afterMode: SessionExtensionsPill(session: session),
               lockedHint: taskDone
                   ? '任务已完成：取消「完成」后才能继续发送'
                   : null,

@@ -1,6 +1,532 @@
 # STATE — 进度交接
 
-## 2026-12-10 · **发布 v0.10.0**（已提交，未打标签、未推送）
+## 2026-12-10 · **release: v0.10.1（扩展应用 E1–E3 整批提交）**
+
+- 版号 `0.10.0+1` → **`0.10.1+1`**（`dist/bump_version.sh -m 0.10.1 -c`：
+  `pubspec.yaml` + `lib/core/app_version.dart` 同步）。
+- 用户手测通过（修好 `SessionController.extensions` 接线后扩展工具能被模型调用）。
+- 一次性提交本轮全部改动（E1 stdio + E2 远程 MCP / mcp.json 导入 + E3 HTTP API 封装 /
+  图片结果 / 会话级停用 + 从接入文档创建 + 使用说明与全部工具说明弹窗 + 输入栏「扩展应用」
+  复选按钮 + 接线修复）。**按用户要求：未打标签、未推送、未跑测试/analyze。**
+
+---
+
+## 2026-12-10 · **修（重要）：会话勾选的扩展工具 LLM 看不到 —— `SessionController.extensions` 没接线**
+
+**现象**（用户）：会话 XML 里 `<tools>` 已勾选扩展应用工具（问卷web），发
+「扩展应用:问卷web, 列出所有问卷」模型**没有触发工具调用**。
+
+**根因**：`AppState.controllerFor` 创建 `SessionController` 时没给它注入 `extensionHub`
+（`SessionController.extensions` 声明了、`_run` 也把它传给 `AgentEngine`，但**从没被赋值**）⇒
+`AgentEngine` 里 `extensions?.buildTools(...) ?? ExtensionToolBundle()` 恒为空 ⇒ 会话
+`<tools>` 里的扩展工具从来没进 `ToolRegistry`，模型请求里根本没有这些 tools。E1–E3 的测试只测了
+`hub.buildTools(...)` 与页面，没测过整轮，所以一直没暴露。
+
+**修法**：`lib/state/app_state.dart` `controllerFor` 里加
+`controller.extensions = extensionHub;`（唯一生产创建点，已 grep 确认）。
+
+**测试（新）** `test/session_extension_wiring_test.dart`：本地 `HttpServer` 同时当假 OpenAI
+（`/v1/chat/completions` SSE：第一轮回 `tool_calls` 调 `qua__admin_api_questionnaires`，
+第二轮见到 `role=tool` 后回最终文本）和假问卷 API（`/admin/api/questionnaires`，回 JSON）；
+`state.createExtension(httpApi 问卷web)` + vault 里放 `QUA_API_KEY` +
+`state.createSession(tools: ['qua__admin_api_questionnaires'])` → `state.controllerFor(id)` →
+`controller.send('扩展应用:问卷web, 列出所有问卷')` → 断言：
+①`controller.extensions != null`；②模型请求 `tools` 里有该工具（description 含
+`HTTP GET /admin/api/questionnaires`、schema 无 `api_key`）；③扩展被真的 HTTP 调用且
+`X-API-Key` 是宿主注入的 secret；④工具结果回给模型、最终回答落进会话、`session.toolCalls == 1`。
+两个坑：不能 `TestWidgetsFlutterBinding.ensureInitialized()`（HttpOverrides 把真实请求变 400）；
+`HttpResponse.write` 中文要 `add(utf8.encode(...))`。
+
+**改了哪些文件**：`lib/state/app_state.dart`、新增 `test/session_extension_wiring_test.dart`、
+`.memory/{STATE,GOTCHAS,ARCHITECTURE,MAP}`；版号仍 0.10.0+1。
+
+**怎么验证**
+```sh
+flutter analyze --no-pub lib test                             # 已跑：No issues found
+flutter test --no-pub test/session_extension_wiring_test.dart # 已跑：1/1
+flutter test --no-pub test/home_flow_test.dart                # 已跑：2/2
+flutter test --no-pub test/extension_hub_test.dart            # 已跑：23/23
+```
+真机重跑：会话里「扩展应用」勾上问卷web（工具表里也勾了工具、槽位 KEY 已填/已 export）→
+发「扩展应用:问卷web, 列出所有问卷」→ 模型应发起 `qua__admin_api_questionnaires` 工具调用并
+弹出审批（默认 2 级）；若仍不调用，先看扩展详情状态是否「缺密钥」/ 工具是否勾选。
+
+**下一步 / 遗留**
+- 顺带自查过其它接线：`approvalHandler` 在 welcome / 会话面板两处都有设（√）；
+  `SessionController.config` 仍是创建时快照（改配置后旧 controller 的 toolApprovals 可能滞后，
+  既有行为，未动）。
+- 若模型仍不主动调工具（prompt 层）：`使用说明 / 典型流程` 已随每个工具发；可以在用户消息里
+  直接点名工具或把「先调工具再回答」写进会话系统提示词。
+
+---
+
+## 2026-12-10 · **HTTP 封装的「怎么用」告诉模型 + 扩展页「全部工具说明」弹窗**
+
+**需求**（用户）：确认 HTTP API 封装会告知 LLM 如何操作提供的 API；并在扩展应用页面给一个
+能看到工具说明的弹窗。
+
+**做了什么**
+
+- **统一的「发给模型的说明」纯函数** `extensionToolModelDescription(app, tool, {includeGuide})`
+  （`lib/models/extension_app.dart`）：`ExtensionHub._makeTool` 与弹窗共用同一份 ——
+  HTTP 封装带 `HTTP <METHOD> <URL 模板>` + 固定 body 模板（如有）+ 工具说明 +
+  扩展「使用说明」 + 鉴权声明（`鉴权由宿主注入，不要在参数里提供密钥`）；`${VAR}` 只有名字；
+  hub 那边仍过 `redactSecrets`。参数 schema 用 `effectiveToolSchema`（鉴权字段剔除）。
+- **新字段 `ExtensionApp.guide`**（「使用说明 / 典型流程」，500 字截断 `kExtGuideMaxChars`，
+  拼进每个工具的 description）：模型层 `guide`（toJson/fromJson/copyWith）、
+  `AppState.createExtension` 复制、编辑器新增输入框 `ext-guide-field`、
+  `parseHttpApiDoc` 自动抽「典型流程 / 使用流程 / 使用说明」段落（`HttpApiDocImport.guide`
+  → `toApp()`，一键填充时写进编辑器，导入预览里显示）。
+- **弹窗**：详情「工具」小节头部新增图标按钮 `ext-tools-spec-all` → `tools-spec-all-dialog`
+  「发给 Agent 的工具说明（全部）」：顶部一次「使用说明」+ 每个工具的模型名 / description /
+  JSON Schema（已剔除鉴权字段）/ 剔除说明；逐工具 `tool-spec-<model>` 改用共用组件
+  `_ToolSpecBody`（所以与模型收到的一致，且回显的密钥经 `_appSecretValues` 脱敏）。
+- **测试**：`test/extension_app_test.dart` +2（HTTP 说明各段、MCP 无 HTTP 行 + guide 截断）；
+  `test/http_api_doc_import_test.dart` +1（样例文档抽到「典型流程」段，停在「注意」之前）；
+  `test/extensions_page_test.dart` +1（全部说明弹窗：两个工具名、`HTTP GET /v1/list`、
+  `HTTP POST /v1/import/{slug}`、使用说明、schema 含 slug 描述、`api_key` 不在 schema、
+  说明里回显的密钥显示为 `‹已脱敏:…›`）。
+
+**改了哪些文件**：`lib/models/extension_app.dart`、`lib/models/http_api_doc_import.dart`、
+`lib/agent/mcp/extension_hub.dart`、`lib/state/app_state.dart`、
+`lib/ui/pages/extensions_page.dart`、`test/{extension_app,http_api_doc_import,extensions_page}_test.dart`、
+`FEATURES.md`、`docs/EXTENSION_APPS_DESIGN.md`（§15.3）、`.memory/{STATE,MAP}`；版号仍 0.10.0+1。
+
+**怎么验证**
+```sh
+flutter analyze --no-pub lib test                                   # 已跑：No issues found
+flutter test --no-pub test/extension_app_test.dart test/http_api_doc_import_test.dart   # 已跑：30/30
+flutter test --no-pub test/extensions_page_test.dart                # 已跑：7/7
+flutter test --no-pub test/extension_hub_test.dart test/extension_http_test.dart \
+    test/mcp_import_test.dart test/mcp_remote_test.dart             # 已跑：41/41
+```
+真机：扩展页选中 HTTP 封装 → 「工具」小节头部的说明图标 → 看到每个接口发给模型的那段文字
+（含 `HTTP GET /admin/prompt` 与「使用说明：典型流程…」）；编辑器里可改「使用说明 / 典型流程」。
+
+**下一步 / 遗留**
+- 「使用说明」会随**每个**工具各发一份（截断 500 字）；接口很多时仍会吃上下文 —— 想更省可改成
+  只挂在第一个工具或做更短上限（未做）。
+- 文档里的「注意：…」段（管理员 Key 警告等）**不会**发给模型（只抽典型流程/使用说明）。
+- 弹窗只展示「工具名 + 说明 + schema」，不显示审批等级（那在工具行上）。
+
+---
+
+## 2026-12-10 · **输入栏「扩展应用」按钮：会话内复选激活扩展**
+
+**需求**（用户）：会话输入栏下部加「扩展应用」选择按钮，用来在会话中激活选择的扩展，可复选。
+
+**做了什么**（重写 `lib/ui/widgets/session_extensions_pill.dart`，`home_page` 不用改）
+- `SessionExtensionsPill`（输入栏 `InputArea.afterMode` 槽位，会话内一直显示——只要有已启用的
+  扩展就出现；没有任何启用的扩展时隐藏）：标题固定「扩展应用」，已激活 n 个时显示
+  「扩展应用 n」并高亮（`ToolbarPill.active`）。
+- 点开 `_SessionExtensionsPanel`：**列出所有已启用的扩展**，每行一个 Checkbox（可复选）——
+  勾选 = 把该扩展 `offeredModelToolNames`（已勾选且未下线的工具）全部写进 `session.tools`，
+  取消 = 全部移除；`<tools>` 仍是唯一裁剪依据（不新增字段、不写全局配置）。副标题显示
+  「已激活 x/y 个工具」与工具名（激活的用主色）。写盘走**串行队列** `_persistChain`（旧实现用
+  `_saving` 布尔挡，连续快速勾选会丢第二次点击）；`state.persistSession(session)` 落盘。
+- 没有可用工具的扩展（没勾工具 / 缺密钥 / 远程缺 URL / HTTP 未声明接口 / 移动端 stdio）：
+  Checkbox 禁用或显示红字原因，并给「去配置」直达 `ExtensionsPage(initialSelectedId:)`。
+- 保留 E3 的**会话级临时停用**：已激活的扩展行右侧「临时停用 / 恢复」（`setSessionToolDisabled`，
+  只在进程内存里）；行内不再用 ListTile（Container 有背景色，GOTCHAS §40）。
+- 弹层底部仍「管理扩展… / 完成」；旧的按单工具勾选入口（会话「更多操作 → 扩展应用工具」）保留。
+- 测试：新增 `test/session_extensions_pill_test.dart`（2 例）：①复选两个扩展 → `session.tools`
+  含两个模型名 → 轮询磁盘确认落盘 → 关弹层按钮显示「扩展应用 2」→ 取消勾选只移除该扩展的工具；
+  ②没勾工具 / 缺密钥的扩展：Checkbox 禁用、红字提示、「去配置」按钮、无异常。
+
+**改了哪些文件**：`lib/ui/widgets/session_extensions_pill.dart`、
+新增 `test/session_extensions_pill_test.dart`、`FEATURES.md`、`.memory/{STATE,GOTCHAS,MAP}`；
+版号仍 0.10.0+1。
+
+**怎么验证**
+```sh
+flutter analyze --no-pub lib test                              # 已跑：No issues found
+flutter test --no-pub test/session_extensions_pill_test.dart   # 已跑：2/2（连跑 3 次稳定）
+flutter test --no-pub test/home_flow_test.dart                 # 已跑：2/2
+flutter test --no-pub test/extensions_page_test.dart           # 已跑：6/6
+```
+真机：会话输入栏下部出现「扩展应用」按钮 → 点开勾选 1–2 个扩展 → 发一句话，模型应能调到这些
+扩展的工具；再点开取消勾选 → 该会话工具不再注入（`sessions/<id>.xml` 的 `<tools>` 同步变化）。
+
+**下一步 / 遗留**
+- 激活粒度是「扩展」（= 它当前勾选启用的工具）；按单工具挑仍走「更多操作 → 扩展应用工具」。
+- 测试里等待落盘改成「轮询读回满足条件」（固定延时偶发读不到最新内容，连带验证了写盘队列）。
+
+---
+
+## 2026-12-10 · **修：HTTP API 一键填充后报 ListTile 断言与 RenderFlex 溢出**
+
+**现象**（用户）：用「从接口文档解析填充」后接口建成了，但控制台刷屏：
+`ListTile background color or ink splashes may be invisible`（DecoratedBox 有背景色）+
+`RenderFlex overflowed by 11 / 0.862 / 19 pixels`。
+
+**根因**：编辑器里两处带背景色的 Container 内用了 ListTile 家族：
+`_endpointCard` 的 `SwitchListTile.adaptive`（启用）、`_SlotEditor` 的两个
+`SwitchListTile.adaptive`（密钥 / 必需）—— 与之前修过的 mcp.json 导入预览同一个断言。
+溢出是接口卡头行与参数行用了固定像素宽（170+108+… / 140+104+104+…），窄窗口里撑爆。
+
+**修法**（`lib/ui/pages/extensions_page.dart`）
+- `_endpointCard`：「启用」改成 `Text + Switch`（`Key('endpoint-enable-$i')`，
+  `materialTapTargetSize: shrinkWrap`）；头行改成 工具名 `Expanded` + 方法 96 + 启用 + 32×32 删除。
+- `_paramRow`：改成两行（第一行 参数名/位置/类型 三个 `Expanded(flex 3:2:2)` + 必填 Checkbox
+  （compact/shrinkWrap）+ 32×32 删除；第二行 枚举占满），下拉都加 `isExpanded: true`。
+- `_SlotEditor`：两个 SwitchListTile 换成 `Row(Text + Switch)`（`Key('slot-secret-…')` /
+  `Key('slot-required-…')`）；标题行 `Flexible`+省略号防长变量名溢出。
+- 接口卡「参数表」行标题改 `Expanded` + 省略号。
+- 回归用例：`test/extensions_page_test.dart` 新增「HTTP API 编辑器：从接口文档一键填充后
+  不报错」——640 宽窗口、填 3 个接口（含 `{slug}`、body 示例）+ 1 个槽位，断言
+  `takeException()` 为空，并滚 4 屏把后面卡片建出来再查一次。
+
+**改了哪些文件**：`lib/ui/pages/extensions_page.dart`、`test/extensions_page_test.dart`、
+`.memory/{STATE,GOTCHAS}`、`FEATURES.md` 未改（无功能变化）；版号仍 0.10.0+1。
+
+**怎么验证**
+```sh
+flutter analyze --no-pub lib test                          # 已跑：No issues found
+flutter test --no-pub test/extensions_page_test.dart       # 已跑：6/6
+```
+真机：新建扩展 → 类型「HTTP API 封装」→「从接口文档解析填充」→ 贴文档 → 填充 → 控制台应无
+ListTile 断言、无 overflow；把窗口拖窄（~640）再滚一遍也一样。
+
+---
+
+## 2026-12-10 · **补：从「给 Agent 的接入文档」创建 HTTP API 封装 + 二进制响应存沙箱**
+
+**需求**（用户）：「接口应用的 http_api 配置，要能按照给 agent 的文档来创建」，并贴了一份真实
+接入文档（问卷web：应用地址 / API Key / `X-API-Key` 鉴权 / 9 个端点，含 `{slug}` 路径参数、
+`body: {…}` 示例、二进制导出）。
+
+**做了什么**
+
+- 新增 **`lib/models/http_api_doc_import.dart`**（纯逻辑 `parseHttpApiDoc`）：从人话文档提
+  名称（`「…」`）/ 应用地址（`应用地址：` 等，缺失回退首个 URL 的 origin）/ API Key
+  （`API Key：`、`X-API-Key:`、`Bearer`、`?api_key=`）/ 鉴权 Header 模板（`X-API-Key: ${VAR}` 或
+  `Authorization: Bearer ${VAR}`；`{VAR}` 名 = 主机首段（跳过 api/www/open/… 通用词）+ `_API_KEY`）
+  / 端点（`\b(GET|POST|…)\s+(url|/path)`；说明取方法前的中文标签，剥列表符与「第 N 步」，
+  空则取下一行；同源 URL 改写成相对模板、异源保留绝对；`{param}` 自动变 path/query 参数；
+  `body: {…}` 合法 JSON 生成 body 参数（类型按示例值、`<占位>` 变说明），非 JSON 的 body
+  忽略；URL 里含明文 key 换成 `${VAR}`；工具名从路径 snake 化去重）；**工具默认不启用**（P4）；
+  明文密钥只放 `HttpDocSecret`（调用侧写保管库）。
+- **UI** `lib/ui/pages/extensions_page.dart`：扩展页「导入 ▾ → 从接口文档创建（HTTP API 封装）」；
+  HTTP 封装编辑器新增「从接口文档解析填充（给 Agent 的那份说明）」（`ext-http-doc-fill`，
+  填充名称/slug/地址/请求头/槽位/接口，密钥写保管库）；共用 `_HttpDocImportDialog`
+  （粘贴 → 解析 → 预览：名称/slug/地址/请求头/掩码密钥/提醒/接口列表与参数 → 应用）。
+- **二进制响应** `lib/agent/mcp/extension_hub.dart` 的 `_callHttp`：2xx 且 Content-Type 非文本
+  （xlsx/png/pdf/octet-stream…，判据用精确/后缀匹配）时不硬解，存进
+  `<sandbox>/downloads/<tool>-<ts>.<ext>`，回 `[已保存二进制响应 <type>：downloads/…（N 字节）]`
+  （模型可 `read_file`/`attach_image`）；`_callHttp` 多一个 `sandbox` 入参。
+- **测试**：新增 `test/http_api_doc_import_test.dart`（7 例：用用户给的那份真实文档原文做 fixture，
+  验 9 个接口名/方法/相对模板/参数/说明、slug=`qua`、`${QUA_API_KEY}`；Bearer / URL 内明文 key /
+  异源 URL / 重名后缀 / 无 Key 提醒 / 错误）；`test/extension_hub_test.dart` 增 1 例（xlsx 二进制
+  响应存 `downloads/`）；`test/extensions_page_test.dart` 增 1 例（导入菜单 → 解析 → 创建，
+  apps.json 无明文、保管库有值、工具默认不启用）。
+
+**改了哪些文件**
+
+- 新增：`lib/models/http_api_doc_import.dart`、`test/http_api_doc_import_test.dart`
+- 改：`lib/ui/pages/extensions_page.dart`、`lib/agent/mcp/extension_hub.dart`、
+  `test/extension_hub_test.dart`、`test/extensions_page_test.dart`、
+  `docs/EXTENSION_APPS_DESIGN.md`（§15.1）、`FEATURES.md`、`.memory/{ARCHITECTURE,GOTCHAS,STATE}`
+  （`MAP.yaml` 已用生成器刷新）；版号仍 **0.10.0+1**。
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test          # 已跑：No issues found
+flutter test --no-pub test/http_api_doc_import_test.dart        # 已跑：7/7
+flutter test --no-pub test/extension_hub_test.dart              # 已跑：23/23
+flutter test --no-pub test/extensions_page_test.dart            # 已跑：5/5
+```
+
+- 用户的样例文档解析结果：名称「问卷web」、slug `qua`、地址 `https://qua.kmmbkj.cn/`、
+  请求头 `X-API-Key: ${QUA_API_KEY}`、槽位 `QUA_API_KEY`（值进保管库）、9 个接口
+  （`admin_agent_ops` / `admin_prompt` / `admin_api_questionnaires` /
+  `admin_api_questionnaires_slug` / `admin_import`(body: slug, content) / `admin_q_slug_edit` /
+  `admin_q_slug_export` / `admin_q_slug_poster` / `admin_q_slug_poster_bg`），全部默认不启用。
+
+**下一步 / 遗留**
+
+- 未提交、未打标签、未推送。全量 `flutter test` 仍未跑完（shell 单次 60s 上限）。
+- 解析是启发式的（中文标签 / 「第 N 步」/ `body: {…}` / `- 说明：METHOD URL`）：其他格式的文档
+  可能识别不全 —— 生成的是可编辑草稿，缺的接口在编辑器里补；没有做「GET 文档 → 自动同步接口」
+  （样例里 `/admin/agent-ops` 返回 markdown 文档，可二期做「按文档刷新工具清单」）。
+- 二进制响应只存盘 + 回路径，没有自动把它挂成图像附件（图片类可让模型再 `attach_image`）。
+
+---
+
+## 2026-12-10 · **实现 E2 + E3：远程 MCP / mcp.json 导入 / HTTP API 封装 / 图片结果 / 会话级停用**
+
+**需求**（用户）：E1 之后把 **E2**（MCP · 远程 HTTP/SSE、从 `mcp.json` 导入含明文密钥提取、
+导出脱敏弹窗、残留进程等）与 **E3**（HTTP API 封装含 host allowlist / I2 / I6、图片结果、
+会话级临时停用、调用统计）一起实现。
+
+**做了什么**
+
+- **模型** `lib/models/extension_app.dart`：`ExtensionKind.isImplemented` 改为 true（三种都接通）；
+  `ExtensionApp` 增 `url` / `headers`（值支持 `${VAR}`，`varRefs` 一并扫描）；`ExtensionToolState`
+  增 `httpMethod` / `urlTemplate` / `params`（新 `HttpParamSpec`：name / location(path|query|body) /
+  type(string|integer|number|boolean) / required / enum / description）/ `bodyTemplate` / `copyWith`；
+  `name` 改为可变（HTTP 接口名可编辑）；`ExtensionApp.hasHttpEndpoint`。
+- **纯逻辑** 新增 `lib/models/extension_http.dart`：`httpToolInputSchema` / `effectiveToolSchema` /
+  `httpHostAllowlist` / `resolveHttpHeaders` / `buildHttpRequestSpec`（`${VAR}` 槽位替换、`{param}`
+  在 path/query 两段分别百分号编码、类型/枚举/必填校验、query 合并、**host allowlist（I6）**、
+  body 模板（支持 `${VAR}`）与模型 body 参数合并）/ `HttpApiException`。
+  新增 `lib/models/mcp_config_import.dart`：`parseMcpJson`（认 `{mcpServers:{…}}` 与顶层映射；
+  stdio `command/args/env`、远程 `url/headers`）+ 明文密钥提取（env / args 的 `--k=v`·`--k v`·
+  `K=V` / URL 查询串 / headers，`Bearer xxx` 只取 token）+ `snakeUpper` / `sanitizeVarName`。
+- **MCP 远程** `lib/agent/mcp/mcp_client.dart`：新增 `openRemoteSession`（**Streamable HTTP 优先、
+  失败回落 legacy SSE**，Header 注入）；`openStdioSession` 与它共用 `_connect`；
+  `flattenToolText(outcome, {inlineImages})`。
+- **运行时** `lib/agent/mcp/extension_hub.dart`：`statusFor/isUsable` 按 kind 校验（远程要 URL、
+  HTTP 封装要至少一个接口）；`sessionFor` 按 kind 分派（httpApi 不走连接、远程走
+  `openRemoteSession`）；`syncTools` 对 httpApi 直接返回；`buildTools(sessionId:)` 过滤**会话级
+  临时停用**（`setSessionToolDisabled` / `sessionDisabledTools` / `sessionDisabledCount`，只在内存）；
+  `_makeTool` 用 `effectiveToolSchema`、httpApi 走 `_callHttp`（`package:http` 发请求、非 2xx 记失败、
+  结果过 `redactSecrets`、20000 字符截断、`tool.calls += 1`）；`ExtensionToolBundle` 增 image
+  outbox（`addImages` / `takeImages`）—— MCP 图片结果不再塞进文本，只留一行说明。
+- **图像通道** `lib/agent/agent_engine.dart`：`buildTools(sessionId: session.id)`；每次工具调用后
+  `extBundle.takeImages()` → `MessageAttachment(kind: image, data: base64)` 交给
+  `_attachToolImage(..., extra:)`，与路径图片一次 `_storeAttachments`（编号不撞名、受体积上限约束）。
+- **状态层** `lib/state/app_state.dart`：`createExtension` 复制 `url/headers`。
+- **UI** `lib/ui/pages/extensions_page.dart`：
+  - 新增 `ExtensionsPage(initialSelectedId:)`；AppBar 增「导入 ▾ → 从 MCP 配置导入（mcp.json）」；
+    导出前 `ext-export-dialog` 确认框（明说 N 个密钥槽位值不会被导出）；筛选 MCP/HTTP 按新语义；
+  - `_McpImportDialog`（粘贴或 `FilePicker` 选文件 → 解析 → 逐条勾选 + 「提取明文密钥为槽位」
+    开关默认开，预览只给掩码尾巴 → 创建扩展 + 写保管库）；
+  - 编辑器按 kind 分流：stdio 命令/参数/env/cwd（原样）；远程 = URL + 请求头；
+    HTTP 封装 = 服务地址 + 请求头 + 接口卡（method / URL 模板 / 说明 / 参数表 / 固定 body /
+    启用）+ 只读「允许的主机」；`_validateDraft` 按 kind 校验；
+  - 详情：HTTP 封装用「编辑接口」替换「同步工具清单」；工具行显示 `GET <url>` 与「已调用 n 次」；
+    `_showSpec` 用 `effectiveToolSchema`；「端点与高级」按 kind 展示（远程 URL/Header、HTTP allowlist）。
+  - **新文件 `lib/ui/widgets/session_extensions_pill.dart`**：输入栏「扩展 n」胶囊
+    （`Key('session-extensions-pill')`，点开 = 本会话启用的扩展 + 逐扩展会话级临时停用开关）+
+    缺密钥/配置不全时的「去配置」卡片（`SessionExtensionsNotice`，直达对应扩展详情）。
+- **接线** `lib/ui/pages/home_page.dart`：`InputArea.afterMode = SessionExtensionsPill(session)`；
+  输入区上方 `SessionExtensionsNotice(session)`。
+- **测试**：新增 `test/extension_http_test.dart`（10 例：schema/allowlist/请求构建/参数校验/
+  body 模板/缺槽位/Header/序列化往返）、`test/mcp_import_test.dart`（6 例）、
+  `test/mcp_remote_test.dart`（3 例：真 `HttpServer` 走完 Streamable HTTP 握手→列工具→调用并验
+  Header 送达；非法地址；两条传输都失败合并原因）；`test/extension_hub_test.dart` 增一组 6 例
+  （远程分派 / HTTP 封装全链路（含 `/` 编码、body 合并、结果脱敏、api_key 剔除）/ 缺参枚举 /
+  I6 主机拒绝 / 会话级停用 / 图片 outbox）；`test/extensions_page_test.dart` 增 2 例
+  （mcp.json 导入向导、HTTP 封装详情页）；`test/extension_app_test.dart` 改 1 处断言。
+
+**改了哪些文件**
+
+- 新增：`lib/models/extension_http.dart`、`lib/models/mcp_config_import.dart`、
+  `lib/ui/widgets/session_extensions_pill.dart`、`test/extension_http_test.dart`、
+  `test/mcp_import_test.dart`、`test/mcp_remote_test.dart`
+- 改：`lib/models/extension_app.dart`、`lib/agent/mcp/mcp_client.dart`、
+  `lib/agent/mcp/extension_hub.dart`、`lib/agent/agent_engine.dart`、`lib/state/app_state.dart`、
+  `lib/ui/pages/extensions_page.dart`、`lib/ui/pages/home_page.dart`、
+  `test/extension_app_test.dart`、`test/extension_hub_test.dart`、`test/extensions_page_test.dart`、
+  `docs/EXTENSION_APPS_DESIGN.md`（§15）、`FEATURES.md`（§7 扩展应用行）、
+  `.memory/{ARCHITECTURE,GOTCHAS,STATE}` —— **版本号仍 0.10.0+1，未改 `pubspec.yaml`**。
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test                 # 已跑：No issues found
+flutter test --no-pub test/extension_app_test.dart test/extension_http_test.dart \
+    test/mcp_import_test.dart test/mcp_remote_test.dart test/extension_hub_test.dart \
+    test/extensions_page_test.dart                # 已跑：64/64（61+3）
+flutter test --no-pub test/home_flow_test.dart test/agent_image_attach_test.dart
+flutter test --no-pub                             # 全量未跑完（shell 单次 60s 上限）
+```
+
+真机（`flutter run -d linux`）：①新建「MCP · 远程服务」填 URL + `Authorization: Bearer ${KEY}`；
+②☰ 更多 → 扩展应用 → 导入 ▾ → 从 mcp.json 导入，粘一份带裸 key 的配置 → 定义文件里只剩 `${VAR}`、
+值在保管库；③新建「HTTP API 封装」：服务地址 + 接口（POST /v1/geo/{city} 参数 city=path、
+lang=query、limit=int body）→ 会话里勾选工具 → 调用一次 → 看结果脱敏与「已调用 1 次」；
+④输入栏「扩展 n」胶囊点开 → 停用某扩展 → 该会话工具不再注入；
+⑤把槽位清掉 → 会话输入区上方出现「去配置」卡片，点了直达该扩展详情。
+
+**下一步 / 遗留**
+
+- **未提交、未打标签、未推送**；版号仍 **0.10.0+1**（发版前一并 `dist/bump_version.sh`.
+- 未做（已在设计 §15 挂账）：「残留进程检出与清理」（`mcp_dart` 不暴露 pid，也没自建 pid 记账）、
+  按工具的结果体积上限 UI、HTTP 响应 JSONPath 抽取、调用统计按天/导出。
+- 全量 `flutter test` 未跑完（shell 工具单次 60s 上限）；扩展相关 64 例 + home_flow +
+  agent_image_attach 已单独跑绿。
+- `.memory/MAP.yaml` 需刷新：`dart run tool/gen_memory_index.dart`（新增 6 个文件/多个符号）。
+- 远程 MCP 只做了 Streamable HTTP 真链路测试（SSE 回落只验证到「失败原因合并」，没有起 SSE server）。
+
+---
+
+## 2026-12-10 · **设计（未实现）：扩展应用（外部 API / MCP 对接）+ 密钥走环境变量**
+
+**需求**（用户）
+
+用「扩展应用」的方式包装对接外部 API / MCP；鉴权需要的 api_key **用环境变量隐藏真实值**，
+避免真实值经由消息发送到 LLM API；MCP 用 Dart 包 `mcp_dart`（pub.dev）。
+**本轮只要方案和 UI，不考虑实现、不做框架设计**（不指定类名/模块/文件清单）。
+
+**做了什么**（零 `lib/` 改动、零依赖变更、版号仍 **0.10.0+1**）
+
+- 新增 **`docs/EXTENSION_APPS_DESIGN.md`**：概念模型（扩展应用 / 槽位 slot / 工具 / 保管库 vault）+
+  三种类型（**MCP 本机进程 stdio**、**MCP 远程 HTTP/SSE**、**HTTP API 封装**）+ 状态机 8 态 +
+  命名空间 `<slug>__<tool>`（须匹配 `^[a-zA-Z0-9_-]{1,64}$` 且**清洗稳定**，否则历史 `toolName` 断链）+
+  **鉴权设计（重心）** + `mcp_dart` 能力核对清单 + 复用现有机制表 + 分期 E1–E4 + **待拍板 P1–P12** +
+  明确不做 + 风险 + 验收清单。
+- 新增 **`docs/mockups/extension_apps.html`**：单文件、零外部依赖、深浅色可切、图标全内联 SVG，
+  令牌与画板结构照 `docs/mockups/resource_viewer.html`。8 块画板：①桌面双栏主页（左 300 列表 +
+  右详情：状态条 / 密钥与环境 / 工具 / 高级 / 最近调用）②新建·编辑三类型表单 + 右侧 `${VAR}` 检测
+  ③密钥填写弹层（剪贴板两条路径）+ **密钥泄漏自检**弹层 ④**从 `mcp.json` 导入向导（明文密钥自动
+  提为槽位）** ⑤会话内效果（输入栏「扩展 n」胶囊 + 下拉、工具调用卡成功/缺密钥、审批弹窗、
+  发给 Agent 的说明）⑥异常态 9 种 ⑦移动端两屏 ⑧尺寸规格表 + 徽标规范 + 6 步交互流程 + 安全不变量表。
+- **核心设计结论（鉴权部分，本轮的思考重心）**：
+  - 槽位 = 具名环境变量；解析顺序 **系统环境变量 → 应用内保管库 → 槽位默认值**，UI 必须显示命中来源；
+    配置里写 `${VAR}`，**解析不到 = 调用硬失败并回「去配置」，绝不静默替换成空串**（空串→外部 401，
+    排查成本极高，同 `shellCommandsConfigured` 的纪律）。
+  - **七条安全不变量 I1–I7**：I1 密钥不进 schema；I2 **密钥不是参数**（schema 里
+    `api_key/token/secret/...` 字段剔除，模型塞了就丢弃并回提示）；I3 **结果回显脱敏**
+    （错误响应常回显 key；会话 XML / 日志 / 审批 arguments / debugPrint **四条路径共用同一个**
+    脱敏函数）；I4 UI 恒掩码 + 只有「复制变量名」；I5 vault 仅本机 0600，**不进导出/同步/会话 XML/日志**；
+    I6 HTTP 封装必须有 host allowlist（模型只能填声明的参数位，挡 SSRF）；I7「已配置」= 解析成功且去空白非空。
+  - 平台差异写死在文案里：移动端读不到用户 `export` 的环境变量 ⇒ 一律落保管库但**术语仍是「环境变量槽位」**；
+    **stdio 类型在 Android/iOS 不可用** ⇒ 新建入口置灰 + 列表标「桌面端专用」。
+  - 两个"自证"入口（把安全承诺变成用户可点的东西）：「**查看发给 Agent 的说明**」（沿用工具管理页弹层）
+    与「**密钥泄漏自检**」（扫 `sessions/*.xml` + `logs/` + 当前出站请求体，期望恒 0 命中）。
+  - 复用而非新造：审批走现成 `config.toolApprovals[tool]` 0..3 × `AgentMode`；工具名单仍写会话
+    `<tools>`（存储零新语义）；默认审批等级推荐 2；**首次连上默认全不启用**（20+ 工具白吃上下文）。
+- 文档里两处**刻意不下结论**：`mcp_dart` 的实际 API（本仓库 `pubspec.lock` **没有**该包、
+  pub 缓存也没有，且本机无外网，抓不到 pub.dev）⇒ 写成 §6 的「**接入首轮必须核对的清单**」，
+  逐条标「以 pub.dev 实际 API 为准」，并在 §11 提醒 E1 第一步是「最小握手跑通」而不是先写 UI。
+
+**改了哪些文件**
+
+- 新增：`docs/EXTENSION_APPS_DESIGN.md`、`docs/mockups/extension_apps.html`
+- 改：`.memory/STATE.md`（本节）
+- **未改任何 `lib/` 代码、未动 `pubspec.yaml`**（按用户要求本轮不做实现与框架设计）
+
+**怎么验证**
+
+```sh
+# 纯文档，无代码改动；渲染核对（沙箱 chromium 必须带 --no-sandbox）
+/home/yimo/.cache/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-linux64/chrome-headless-shell \
+  --headless --no-sandbox --disable-gpu --hide-scrollbars --window-size=1680,9000 \
+  --screenshot=/tmp/ext.png file://$PWD/docs/mockups/extension_apps.html
+```
+
+- 已逐画板截图核对（浅色全高 7406px，无溢出/无错位；PIL 裁块复核表格与弹层），
+  核对后 `.tmp/ext/` 已删除；文档里引用的既有符号已确认真实存在：
+  `BuiltinTools.descriptions`（17 个）、`config.toolApprovals` / `requiresApproval` / `AgentMode`、
+  会话 `<tools>`（`session_xml.dart`）、`ToolRegistry.maxResultCharacters=24000` +
+  `resultCharacterLimits`、`home_page._moreMenu` / `_navigate`、`ApprovalCenter` 两栏弹窗、
+  `ToolbarPill`、`AppPaths` 落盘布局、`python_runtime.childEnvironment()`（env 注入先例）。
+
+**下一步 / 遗留**
+
+- **等用户拍板 P1–P12**（一期做哪几种类型 / 工具名分隔符 / 默认审批等级 / 默认是否启用工具 /
+  连接生命周期 / 密钥存储强度是否上系统钥匙串 / 移动端策略 / 导出与同步边界 / 脱敏能否关闭 /
+  REST 封装的 body 自由度 / 内置模板 / stdio 工作目录），再按 E1→E4 分期实现。
+- 未提交、未打标签、未推送；`pubspec.yaml` 仍 **0.10.0+1**。工作区里这两个 `docs/` 新文件是唯一改动。
+- 需要拍板后才能定的实现前提：**`mcp_dart` 是否引入**（新依赖 + 版本 pin）、
+  移动端 `Platform.environment` 的真实可得性（本机无外网、未真机验证，设计已按「读不到」兜底）。
+- 本轮**刻意没做**（用户要求）：类/模块/文件级框架设计、`mcp_dart` 真实 API 验证、
+  扩展定义的存储格式（JSON 字段表）、以及与 `packages/llm_api` 工具注册的接线设计。
+
+---
+
+## 2026-12-10 · **实现 E1：扩展应用（外部 API / MCP）+ 密钥走环境变量**
+
+**需求**（用户）：上一轮的设计与 UI 全部接收（P1–P12 按推荐值），`mcp_dart` 可用就用，做 **E1**。
+
+**做了什么**
+
+- **模型与纯逻辑** `lib/models/extension_app.dart`（新增）：`ExtensionKind`（stdio / 远程 / HTTP 封装，
+  后两种 E1 `isImplemented=false`）、`EnvSlot`、`ExtensionToolState`（含 `custom` 说明覆写、`gone` 下线、
+  `strippedFields`）、`ExtensionApp`；纯函数 `sanitizeExtensionSlug` / `extensionToolModelName`
+  （`<slug>__<tool>`，≤64 且**确定性**：超长时 FNV 短散列收尾）/ `scanVarRefs` / `resolveSlots`
+  （env → 保管库 → 默认值；未声明的 `${}` 引用按必需）/ `applyVarTemplate`（缺值抛
+  `ExtensionVarMissing`）/ `isSecretLikeField`+`stripSecretFields`+`dropSecretArguments`（I2）/
+  `redactSecrets`（I3）/ `maskSecret`（I4）/ `slotValueIsConfigured`（I7）/ `extensionExportPayload`（I5）。
+- **MCP 接入** `lib/agent/mcp/mcp_client.dart`（新增）：**对 `mcp_dart` 的薄封装** ——
+  只暴露 `McpSession` 门面（`listTools / callTool / ping / close / isClosed / serverName / pid`），
+  把 `Tool` / `Content` 转成 `Map`、把 `McpError` / `TimeoutException` / `ProcessException`
+  翻成 `McpException` 并附 stderr 尾部（`stderrMode: normal`）。握手、`server/discover`
+  与老 server 的 `initialize` 回落、反向请求应答全在 SDK 里。
+  ⚠️ 上一轮我误判「装不到 `mcp_dart`」写了自研 JSON-RPC 客户端，本轮已删掉换成 SDK
+  （`pubspec.yaml` 加 `mcp_dart: ^2.4.5`，**其余 129 个依赖锁定版本一字未动**）；
+  误判原因见 GOTCHAS §40 第一条。
+
+- **运行时** `lib/agent/mcp/extension_hub.dart`（新增，`ChangeNotifier`）：按需连接 + 空闲回收
+  （默认 5 分钟，`keepAlive` 可常驻）+ `syncTools`（新增/下线只标 `gone`、用户覆写的说明不被覆盖、
+  server 描述先脱敏再入库）+ `buildTools()` 产出 `ExtensionToolBundle{tools, approvalDefaults,
+  approvalNotes}` + 最近调用环形日志（记「已脱敏 N 处」）+ `selfCheck()`。移动端 stdio ⇒ `unsupported`。
+- **存储** `lib/data/extension_repository.dart`（新增）+ `AppPaths`：`extensions/apps.json`（**无值**，
+  写前再剥一次密钥项默认值）、`extensions/vault.json`（0600，POSIX 上尽力 `chmod`）、
+  `secretValues()`（只认被声明为密钥的槽位）、`scanLeaks()`（扫 `sessions/*.xml` + `logs/` + 定义，
+  **只报变量名与位置**）。坏 JSON 一律退化成「没有扩展」，不影响启动。
+- **接线**：`AppState`（`extensionRepository` / `extensionHub` / CRUD / `agentToolCatalog` /
+  `extensionToolLabels` / `load()` 里 `refreshExtensions()` / `dispose`）；`SessionController.extensions`
+  → `AgentEngine(extensions:)`；`AgentEngine.run` 把 `extBundle.tools` 并进**同一个** `ToolRegistry`，
+  审批取 `config.toolApprovalLevel(name, fallback: extBundle.approvalDefaults[name])`（新增 `fallback`
+  参数，内置工具行为不变）、审批 note 补「密钥不在参数里」；`home_page` ☰ 更多 →「扩展应用」+
+  会话「更多操作 → 扩展应用工具」；`templates_page` / `template_wizard_page` 工具 chips 增「扩展应用工具」分组。
+- **UI** `lib/ui/pages/extensions_page.dart`（新增）：照画板①③⑤做 —— 双栏（≥1100）/ 窄屏 push；
+  详情含状态条（+「密钥泄漏自检」）、**密钥与环境**表（来源徽标 / 掩码 / 复制**变量名** / 清除 / 添加槽位）、
+  工具表（勾选 / 审批等级 / 「查看发给 Agent 的说明」/ 已剔除字段提示 / 下线标记）、端点与高级、最近调用；
+  编辑器右侧 `${VAR}` 自动检测与「登记为槽位」；密钥弹层沿用模型服务页的剪贴板经验（GOTCHAS §27）。
+  只用 `colorScheme` 派生色，零新增硬编码色值。
+- 测试新增 **3 个文件 38 例**：`test/extension_app_test.dart`（命名稳定性、`${VAR}` 解析与硬失败、
+  鉴权字段剔除、脱敏/掩码、导出无值）；`test/extension_hub_test.dart`（假 `McpSession` 验：缺槽位不注入、
+  调用丢鉴权参数、结果与错误与说明三处脱敏、同步清单的新增/下线/保留用户覆写、apps.json 无值 +
+  vault 有值、自检抓到明文，**外加一条真进程集成用例**：python 写的假 MCP server 交给
+  `openStdioSession`，验 mcp_dart 握手/列工具/调用 + 密钥确实进了子进程 env 且结果被脱敏，
+  无 python3 时自动 skip）；`test/extensions_page_test.dart`（填值前后状态翻转 + 掩码 + 落盘、
+  同步→默认不启用→勾选→写盘、说明弹层无 `"api_key"`）。
+
+**改了哪些文件**
+
+- 新增：`lib/models/extension_app.dart`、`lib/agent/mcp/mcp_client.dart`、
+  `lib/agent/mcp/extension_hub.dart`、`lib/data/extension_repository.dart`、
+  `lib/ui/pages/extensions_page.dart`、`test/extension_app_test.dart`、
+  `test/extension_hub_test.dart`、`test/extensions_page_test.dart`
+- 改：`lib/core/app_paths.dart`（`extensionsDir/appsFile/vaultFile` + `ensureDirs`）、
+  `lib/models/app_config.dart`（`toolApprovalLevel` 加 `fallback`）、
+  `lib/agent/agent_engine.dart`（`extensions` 参数 + `extBundle` 注册/审批/note）、
+  `lib/session/session_controller.dart`、`lib/state/app_state.dart`、
+  `lib/ui/pages/home_page.dart`、`lib/ui/pages/templates_page.dart`、
+  `lib/ui/pages/template_wizard_page.dart`、`docs/EXTENSION_APPS_DESIGN.md`（新增 §14 偏差）、
+  `FEATURES.md`（§7 一行）、`.memory/{STATE,ARCHITECTURE,GOTCHAS}`（不变量 34 / §40）
+- **未改**：`pubspec.yaml`（版号仍 **0.10.0+1**，没加任何依赖）、会话 XML 格式、`index.json`、
+  `CatalogIndex.version`
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test                 # 已跑：No issues found
+flutter test --no-pub test/extension_app_test.dart \
+    test/extension_hub_test.dart test/extensions_page_test.dart   # 已跑：38/38
+flutter test --no-pub                             # 已跑：668 passed / 1 skipped / 0 failed
+```
+
+真机（`flutter run -d linux`，需要本机有 node/npx 才能跑 stdio server）：
+①☰ 更多 → 扩展应用 → 新建（stdio）：`npx` + `-y @amap/amap-maps-mcp-server`；
+②在终端 `export AMAP_MAPS_API_KEY=…` 后重启应用 → 槽位来源显示「系统环境变量」；
+③点「同步工具清单」→ 工具表出现、**默认一个都没启用** → 勾 2 个；
+④会话「更多操作 → 扩展应用工具」勾上 → 发一句话让它调；
+⑤审批弹窗里鉴权位显示 `${VAR}（已注入）`而不是值；
+⑥「密钥泄漏自检」应报 0 命中；`grep` 会话 XML 搜不到那串 key；
+⑦把变量清掉 → 列表变「缺密钥」，会话里该工具直接不出现（而不是调了必挂）。
+
+**下一步 / 遗留**
+
+- **未提交、未打标签、未推送**；没跑打包。发版前按惯例 `dist/bump_version.sh`。
+- E2 待做：**MCP 远程（HTTP/SSE）**、`mcp.json` 导入向导（把裸 key 提成槽位）、导出/同步边界弹窗、
+  输入栏「扩展 n」胶囊、残留进程检出与清理、缺密钥时**会话内**的「去配置」失败卡。
+- E3：HTTP API 封装类型（host allowlist / I6）、MCP 图片结果进图像通道、结果上限按工具调。
+- **pid 残留**：`mcp_dart` 不暴露子进程 pid ⇒ 状态条不显示 PID、左列的「残留进程」提示位
+  E1 未做；要做得自己记账（启动时写 pid 到 `<root>/extensions/pids.json` 并在启动时探活）。
+- 协议版本没钉死（用 SDK 默认 stable：先探 `server/discover` 再回落 `initialize`）——
+  真机接第一个现网 server 时留意有没有奇异 server 因探活而报错，必要时按扩展加开关。
+- 已知限制：stdio 一扩展一条共享连接、调用**串行**；`notifications/tools/list_changed` 未订阅（手动同步）；
+  `prompts` / `resources` 通道不做；保管库权限在 Android 共享存储上无 POSIX 语义（UI 已注明）；
+  模板/向导的扩展工具名在扩展删除后会残留在旧模板里（读旧档语义不变，不迁移）。
+
+---
+
+（已提交，未打标签、未推送）
 
 - 把「会话资源查看器 V1–V3 + 本轮 4 个修复」整批收干：版号
   `dist/bump_version.sh -m 0.10.0 -c` → **0.10.0+1**

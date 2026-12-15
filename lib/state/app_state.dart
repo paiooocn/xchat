@@ -5,12 +5,15 @@ import 'package:llm_api/llm_api.dart' as llm;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../agent/mcp/extension_hub.dart';
+import '../agent/tools/builtin_tools.dart';
 import '../core/app_paths.dart';
 import '../core/ids.dart';
 import '../core/prompt_utils.dart';
 import '../data/config_repository.dart';
 import '../data/external_doc_repository.dart';
 import '../data/expertise_repository.dart';
+import '../data/extension_repository.dart';
 import '../data/index_repository.dart';
 import '../data/memory_repository.dart';
 import '../data/models_dev_repository.dart';
@@ -26,6 +29,7 @@ import '../models/app_config.dart';
 import '../models/archive_group.dart';
 import '../models/external_doc.dart';
 import '../models/expertise.dart';
+import '../models/extension_app.dart';
 import '../models/memory_status.dart';
 import '../models/models_dev.dart';
 import '../models/note.dart';
@@ -58,6 +62,8 @@ class AppState extends ChangeNotifier {
     ExternalDocRepository? externalDocRepository,
     ExpertiseRepository? expertiseRepository,
     SandboxRepository? sandboxRepository,
+    ExtensionRepository? extensionRepository,
+    ExtensionHub? extensionHub,
   }) : memoryRepository = memoryRepository ?? const MemoryRepository() {
     this.indexRepository = indexRepository ?? IndexRepository(paths);
     this.noteRepository =
@@ -67,6 +73,11 @@ class AppState extends ChangeNotifier {
     this.expertiseRepository =
         expertiseRepository ?? ExpertiseRepository(paths);
     this.sandboxRepository = sandboxRepository ?? const SandboxRepository();
+    this.extensionRepository =
+        extensionRepository ?? ExtensionRepository(paths);
+    this.extensionHub =
+        extensionHub ?? ExtensionHub(repository: this.extensionRepository);
+    this.extensionHub.onDirty = persistExtensions;
   }
 
   final AppPaths paths;
@@ -86,6 +97,13 @@ class AppState extends ChangeNotifier {
 
   /// 会话工作目录（sandbox）的**只读**扫描 / 预览读取（会话资源查看器）。
   late final SandboxRepository sandboxRepository;
+
+  /// 扩展应用（外部 API / MCP）：定义在 `<root>/extensions/apps.json`，
+  /// 密钥在 `<root>/extensions/vault.json`（不导出、不同步）。
+  late final ExtensionRepository extensionRepository;
+
+  /// 扩展运行时（连接 / 工具注册 / 实时状态），页面直接 watch 它。
+  late final ExtensionHub extensionHub;
 
   /// Reads/initialises the `.memory/` index inside a project sandbox.
   final MemoryRepository memoryRepository;
@@ -170,6 +188,10 @@ class AppState extends ChangeNotifier {
       config: config,
       providerResolver: providerById,
     );
+    // 扩展应用运行时（所有会话共享同一份连接/保管库）。不注入的话
+    // `AgentEngine` 的 `extensions` 恒为 null ⇒ 会话 `<tools>` 里勾了扩展工具
+    // 模型也看不到（E1–E3 一直漏了这一行，只测了 hub.buildTools 没测整轮）。
+    controller.extensions = extensionHub;
     controller.open(session);
     controller.addListener(_onControllerChanged);
     _controllers[sessionId] = controller;
@@ -231,6 +253,7 @@ class AppState extends ChangeNotifier {
     await refreshArchived();
     await refreshTemplates();
     await refreshExpertises();
+    await refreshExtensions();
     await refreshProjects();
     await refreshArchivedProjects();
     await refreshNotes();
@@ -295,6 +318,150 @@ class AppState extends ChangeNotifier {
   Future<void> saveExpertises(List<Expertise> next) async {
     await expertiseRepository.save(next);
     await refreshExpertises();
+  }
+
+  // -------------------------------------------------------- 扩展应用
+
+  /// 已装载的扩展定义（内存态；写盘走 [persistExtensions]）。
+  List<ExtensionApp> get extensions => extensionHub.apps;
+
+  /// 重新装载扩展定义与保管库（坏文件退化成「没有扩展」，不影响启动）。
+  Future<void> refreshExtensions() async {
+    await extensionHub.refresh();
+    notifyListeners();
+  }
+
+  /// 把 hub 内存里的定义写盘（调用计数 / 工具清单同步后的变更）。
+  Future<void> persistExtensions() =>
+      extensionRepository.saveApps(extensionHub.apps);
+
+  /// 只改了扩展内部状态（勾选工具、调等级）：落盘 + 刷新，**不**断已有连接。
+  Future<void> touchExtensions() async {
+    await persistExtensions();
+    extensionHub.notifyChanged();
+    notifyListeners();
+  }
+
+  /// 新建（id 与 slug 在这里定，保证唯一）。
+  Future<ExtensionApp> createExtension(ExtensionApp draft) async {
+    final app = ExtensionApp(
+      id: draft.id.isEmpty ? newId() : draft.id,
+      slug: await nextExtensionSlug(draft.slug),
+      name: draft.name.trim().isEmpty ? '未命名扩展' : draft.name.trim(),
+      description: draft.description,
+      guide: draft.guide,
+      kind: draft.kind,
+      executable: draft.executable,
+      args: draft.args,
+      env: draft.env,
+      url: draft.url,
+      headers: draft.headers,
+      workingDirectory: draft.workingDirectory,
+      connectTimeoutSeconds: draft.connectTimeoutSeconds,
+      callTimeoutSeconds: draft.callTimeoutSeconds,
+      idleRecycleMinutes: draft.idleRecycleMinutes,
+      keepAlive: draft.keepAlive,
+      approvalDefault: draft.approvalDefault,
+      enabled: draft.enabled,
+      slots: draft.slots,
+      tools: draft.tools,
+    );
+    extensionHub.apps = <ExtensionApp>[...extensionHub.apps, app];
+    await persistExtensions();
+    notifyListeners();
+    return app;
+  }
+
+  /// 保存编辑（同 id 覆盖）。
+  Future<void> updateExtension(ExtensionApp app) async {
+    final list = extensionHub.apps;
+    final index = list.indexWhere((item) => item.id == app.id);
+    if (index < 0) {
+      list.add(app);
+    } else {
+      list[index] = app;
+    }
+    // 定义变了 ⇒ 旧连接/旧状态不再适用（命令、参数、槽位都可能改了）。
+    await extensionHub.disconnect(app);
+    await persistExtensions();
+    notifyListeners();
+  }
+
+  Future<void> deleteExtension(String id) async {
+    final app = extensionHub.apps.where((item) => item.id == id).toList();
+    if (app.isNotEmpty) await extensionHub.disconnect(app.first);
+    extensionHub.apps = extensionHub.apps.where((item) => item.id != id).toList();
+    await persistExtensions();
+    notifyListeners();
+  }
+
+  Future<void> setExtensionEnabled(String id, bool value) async {
+    for (final app in extensionHub.apps) {
+      if (app.id != id) continue;
+      app.enabled = value;
+    }
+    await persistExtensions();
+    notifyListeners();
+  }
+
+  /// 保管库里的变量名不绑定扩展（等价一份本地 `.env`）。
+  Future<void> setExtensionSlotValue(String name, String value) =>
+      extensionHub.saveVaultValue(name, value);
+
+  Future<void> clearExtensionSlotValue(String name) =>
+      extensionHub.clearVaultValue(name);
+
+  /// 系统环境变量（只读视图，给编辑器的「来源」显示用）。
+  Map<String, String> get extensionVault => extensionHub.vault;
+
+  /// 应用进程的环境变量表（移动端基本为空）。
+  Map<String, String> get systemEnv => extensionHub.env;
+
+  /// 把一个 `${NAME}` 引用登记成槽位（编辑器/详情页共用）。
+  Future<void> createExtensionSlot(ExtensionApp app, String name) async {
+    final clean = name.trim().toUpperCase();
+    if (clean.isEmpty || app.slot(clean) != null) return;
+    app.slots = <EnvSlot>[...app.slots, EnvSlot(name: clean)];
+    await touchExtensions();
+  }
+
+  /// 下一个可用 slug（冲突时加后缀，工具名前缀必须唯一）。
+  Future<String> nextExtensionSlug(String want) async {
+    final taken = extensionHub.apps.map((app) => app.slug).toSet();
+    var base = sanitizeExtensionSlug(want);
+    if (base.isEmpty) base = 'ext';
+    if (!taken.contains(base)) return base;
+    for (var i = 2; i < 100; i++) {
+      final candidate = '${base}_$i';
+      if (!taken.contains(candidate)) return candidate;
+    }
+    return '${base}_${newShortId(4)}';
+  }
+
+  /// 工具集候选（模板 / 向导 / 会话勾选共用）：内置工具在前，
+  /// 已启用扩展的工具在后（名称就是写进 `<tools>` 的模型侧名字）。
+  Map<String, String> get agentToolCatalog {
+    final catalog = <String, String>{...BuiltinTools.descriptions};
+    for (final app in extensionHub.apps) {
+      if (!app.enabled) continue;
+      for (final tool in app.tools) {
+        if (tool.gone) continue;
+        final model = app.modelToolName(tool.name);
+        catalog[model] = '扩展「${app.name}」· ${tool.description.isEmpty ? tool.name : tool.description}';
+      }
+    }
+    return catalog;
+  }
+
+  /// 模型侧工具名 → 所属扩展（消息流里把工具调用渲成「扩展 · 工具」）。
+  Map<String, ({String extension, String tool})> get extensionToolLabels {
+    final out = <String, ({String extension, String tool})>{};
+    for (final app in extensionHub.apps) {
+      for (final tool in app.tools) {
+        out[app.modelToolName(tool.name)] = (extension: app.name, tool: tool.name);
+      }
+    }
+    return out;
   }
 
   Future<void> refreshProjects() async {

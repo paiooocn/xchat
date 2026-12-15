@@ -1,0 +1,1476 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XChat · 扩展应用（外部 API / MCP）UI 设计图</title>
+<style>
+  /* ============================================================
+     设计令牌 —— 与 lib/ui/theme/app_theme.dart 保持一致
+     （与 docs/mockups/resource_viewer.html 同一套，勿另造）
+     ============================================================ */
+  :root{
+    --primary:#5B6CFF;
+    --on-primary:#FFFFFF;
+    --primary-soft:rgba(91,108,255,.10);
+    --primary-soft-2:rgba(91,108,255,.16);
+
+    --surface:#FFFFFF;
+    --surface-lowest:#FFFFFF;
+    --surface-low:#F7F8FA;
+    --surface-container:#F1F2F6;
+    --surface-high:#EAEBF0;
+    --surface-highest:#E2E4EA;
+    --on-surface:#17181D;
+    --on-surface-variant:#5A5F6D;
+    --outline:#C9CCD6;
+    --outline-variant:#E4E6EC;
+
+    --mono-fg:#24292F;
+    --code-bg:#eff1f3;
+    --warn-bg:#FFF6E6; --warn-fg:#7A5300; --warn-bar:#E0A22A;
+    --err-bg:#FDEBEC;  --err-fg:#8A1C22;  --err-bar:#C6414A;
+    --ok:#2F9E58;      --ok-bg:#E8F6EC;
+    --key-bg:#F3EDFF;  --key-fg:#5B2A9A;
+
+    --r-s:8px; --r-m:12px; --r-l:16px; --r-xl:20px;
+
+    --font-sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",-apple-system,"Segoe UI",Roboto,sans-serif;
+    --font-mono:"JetBrains Mono","SFMono-Regular",Consolas,"Noto Sans SC",monospace;
+
+    --shadow-1:0 1px 2px rgba(16,18,27,.06),0 1px 3px rgba(16,18,27,.05);
+    --shadow-2:0 8px 28px rgba(16,18,27,.14);
+  }
+  html[data-theme="dark"]{
+    --primary:#8B97FF;
+    --on-primary:#0E0F13;
+    --primary-soft:rgba(139,151,255,.16);
+    --primary-soft-2:rgba(139,151,255,.24);
+
+    --surface:#121317;
+    --surface-lowest:#0E0F13;
+    --surface-low:#17181D;
+    --surface-container:#1D1F25;
+    --surface-high:#24262E;
+    --surface-highest:#2C2F38;
+    --on-surface:#E9EAEE;
+    --on-surface-variant:#9EA2AE;
+    --outline:#3A3D47;
+    --outline-variant:#262830;
+
+    --mono-fg:#E6E6E6;
+    --code-bg:#3A3F4B;
+    --warn-bg:#3A2F14; --warn-fg:#F0C46A; --warn-bar:#C9902A;
+    --err-bg:#3A1F22;  --err-fg:#FFB4B4;  --err-bar:#D9737C;
+    --ok:#5CCB86;      --ok-bg:#17301F;
+    --key-bg:#2A2140;  --key-fg:#C9B2FF;
+
+    --shadow-1:0 1px 2px rgba(0,0,0,.4);
+    --shadow-2:0 10px 32px rgba(0,0,0,.55);
+  }
+
+  *{box-sizing:border-box;}
+  body{
+    margin:0;background:var(--surface-low);color:var(--on-surface);
+    font-family:var(--font-sans);font-size:14px;line-height:1.55;
+    -webkit-font-smoothing:antialiased;
+  }
+  .page{max-width:1560px;margin:0 auto;padding:28px 28px 80px;}
+  code,.mono{font-family:var(--font-mono);}
+
+  /* ---------- 文档头 ---------- */
+  .doc-head{display:flex;align-items:flex-start;gap:24px;flex-wrap:wrap;margin-bottom:8px;}
+  .doc-head h1{margin:0 0 6px;font-size:24px;font-weight:600;letter-spacing:-.2px;}
+  .doc-head p{margin:0;color:var(--on-surface-variant);max-width:900px;font-size:13px;}
+  .doc-head code{font-size:11.5px;background:var(--surface-container);
+    border-radius:6px;padding:1px 6px;color:var(--on-surface-variant);}
+  .doc-actions{margin-left:auto;display:flex;gap:8px;align-items:center;}
+  .btn{
+    border:1px solid var(--outline-variant);background:var(--surface);
+    color:var(--on-surface);border-radius:var(--r-m);padding:7px 14px;
+    font-family:var(--font-sans);font-size:13px;cursor:pointer;display:inline-flex;
+    align-items:center;gap:6px;white-space:nowrap;
+  }
+  .btn:hover{background:var(--surface-low);}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:var(--on-primary);}
+  .btn.sm{padding:4px 10px;font-size:12px;border-radius:9px;}
+  .btn.ghost{background:transparent;border-color:var(--outline-variant);}
+  .btn.danger{color:var(--err-fg);border-color:var(--err-bar);}
+
+  /* ---------- 画板 ---------- */
+  .board{margin-top:38px;}
+  .board-title{display:flex;align-items:baseline;gap:12px;margin-bottom:12px;flex-wrap:wrap;}
+  .board-title h2{margin:0;font-size:16px;font-weight:600;}
+  .board-title span{font-size:12px;color:var(--on-surface-variant);}
+  .board-title code{font-size:11px;background:var(--surface-container);
+    border-radius:6px;padding:2px 7px;color:var(--on-surface-variant);}
+  .frame{
+    background:var(--surface);border:1px solid var(--outline-variant);
+    border-radius:var(--r-l);overflow:hidden;box-shadow:var(--shadow-1);
+  }
+  .note{
+    font-size:12.5px;color:var(--on-surface-variant);background:var(--surface-container);
+    border-left:3px solid var(--outline);border-radius:0 var(--r-s) var(--r-s) 0;
+    padding:9px 12px;margin-top:10px;
+  }
+  .note.key{border-left-color:var(--primary);background:var(--primary-soft);color:var(--on-surface);}
+  .note.warn{border-left-color:var(--warn-bar);background:var(--warn-bg);color:var(--warn-fg);}
+  .note b{font-weight:600;}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;}
+  @media (max-width:1100px){.grid2,.grid3{grid-template-columns:1fr;}}
+
+  /* ---------- 通用控件 ---------- */
+  .icon-btn{
+    width:28px;height:28px;border-radius:8px;display:grid;place-items:center;
+    color:var(--on-surface-variant);border:1px solid transparent;background:transparent;flex:0 0 auto;
+  }
+  .icon-btn:hover{background:var(--surface-container);}
+  .icon-btn.on{background:var(--primary-soft);color:var(--primary);}
+  .ico{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;
+       stroke-linecap:round;stroke-linejoin:round;}
+  .ico.s14{width:14px;height:14px;} .ico.s18{width:18px;height:18px;}
+  .ico.s20{width:20px;height:20px;} .ico.s24{width:24px;height:24px;}
+  .seg{display:inline-flex;background:var(--surface-container);border-radius:var(--r-m);padding:3px;gap:2px;}
+  .seg span{
+    padding:4px 11px;border-radius:9px;font-size:12.5px;color:var(--on-surface-variant);
+    display:flex;align-items:center;gap:5px;white-space:nowrap;
+  }
+  .seg span.on{background:var(--surface);color:var(--on-surface);font-weight:500;box-shadow:var(--shadow-1);}
+  .chip{
+    display:inline-flex;align-items:center;gap:6px;font-size:12px;
+    background:var(--surface-container);border:1px solid transparent;
+    border-radius:999px;padding:3px 11px;color:var(--on-surface-variant);white-space:nowrap;
+  }
+  .chip.on{background:var(--primary);color:var(--on-primary);font-weight:500;}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--on-surface);
+    background:var(--surface-container);border:1px solid var(--outline-variant);
+    border-radius:999px;padding:4px 10px;white-space:nowrap;
+  }
+  .pill.on{border-color:var(--primary);color:var(--primary);background:var(--primary-soft);}
+  .pill .caret{opacity:.6}
+  .kbd{
+    font-family:var(--font-mono);font-size:10.5px;background:var(--surface-high);
+    border:1px solid var(--outline-variant);border-bottom-width:2px;border-radius:5px;
+    padding:1px 5px;color:var(--on-surface-variant);
+  }
+  .mini{font-size:11px;color:var(--on-surface-variant);}
+  .switch{
+    width:36px;height:20px;border-radius:999px;background:var(--surface-highest);
+    position:relative;flex:0 0 auto;
+  }
+  .switch::after{
+    content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
+    background:var(--surface);box-shadow:var(--shadow-1);
+  }
+  .switch.on{background:var(--primary);}
+  .switch.on::after{left:18px;background:var(--on-primary);}
+  .check{
+    width:15px;height:15px;border-radius:4px;border:1.5px solid var(--outline);
+    display:inline-grid;place-items:center;flex:0 0 auto;background:var(--surface);
+  }
+  .check.on{background:var(--primary);border-color:var(--primary);color:var(--on-primary);}
+  .check svg{width:11px;height:11px;stroke:currentColor;stroke-width:2.2;fill:none;}
+
+  /* ---------- 徽标体系（状态 / 来源 / 类型） ---------- */
+  .b{
+    display:inline-flex;align-items:center;gap:5px;font-size:11px;line-height:18px;
+    border-radius:999px;padding:0 8px;white-space:nowrap;font-weight:500;
+    background:var(--surface-high);color:var(--on-surface-variant);
+  }
+  .b i{width:6px;height:6px;border-radius:50%;background:currentColor;display:block;}
+  .b.run{background:var(--ok-bg);color:var(--ok);}
+  .b.idle{background:var(--surface-high);color:var(--on-surface-variant);}
+  .b.busy{background:var(--primary-soft-2);color:var(--primary);}
+  .b.off{background:var(--surface-container);color:var(--on-surface-variant);
+         border:1px solid var(--outline-variant);}
+  .b.warn{background:var(--warn-bg);color:var(--warn-fg);}
+  .b.err{background:var(--err-bg);color:var(--err-fg);}
+  .b.type{background:var(--surface-container);color:var(--on-surface-variant);
+          border:1px solid var(--outline-variant);font-weight:400;}
+  .src{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;}
+  .src svg{width:13px;height:13px;}
+  .src.sys{color:var(--ok);}
+  .src.vault{color:var(--primary);}
+  .src.def{color:var(--on-surface-variant);}
+  .src.miss{color:var(--err-fg);font-weight:600;}
+  .mask{
+    font-family:var(--font-mono);font-size:12px;color:var(--on-surface-variant);
+    background:var(--surface-container);border-radius:6px;padding:2px 8px;
+    letter-spacing:.5px;display:inline-flex;gap:8px;align-items:center;white-space:nowrap;
+  }
+  .varname{
+    font-family:var(--font-mono);font-size:12px;color:var(--key-fg);
+    background:var(--key-bg);border-radius:6px;padding:2px 7px;white-space:nowrap;
+  }
+
+  /* ============================================================
+     画板① 扩展应用页（桌面双栏）
+     ============================================================ */
+  .appbar{
+    height:52px;display:flex;align-items:center;gap:10px;padding:0 14px;
+    border-bottom:1px solid var(--outline-variant);background:var(--surface);
+  }
+  .appbar h3{margin:0;font-size:15px;font-weight:600;}
+  .appbar .sp{flex:1;}
+  .ext-page{display:flex;min-height:660px;}
+  .ext-side{
+    width:300px;flex:0 0 300px;background:var(--surface-low);
+    border-right:1px solid var(--outline-variant);display:flex;flex-direction:column;
+  }
+  .side-search{
+    display:flex;align-items:center;gap:8px;background:var(--surface-container);
+    border-radius:var(--r-m);padding:7px 11px;color:var(--on-surface-variant);font-size:12.5px;margin:12px 12px 8px;
+  }
+  .side-filters{display:flex;gap:6px;padding:0 12px 8px;flex-wrap:wrap;}
+  .ext-row{
+    display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:var(--r-m);margin:0 6px;
+  }
+  .ext-row.sel{background:var(--surface);box-shadow:var(--shadow-1);
+    outline:1px solid var(--outline-variant);}
+  .ext-ico{
+    width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:0 0 auto;
+    background:var(--primary-soft);color:var(--primary);
+  }
+  .ext-ico.gy{background:var(--surface-high);color:var(--on-surface-variant);}
+  .ext-meta{min-width:0;flex:1;}
+  .ext-meta .nm{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .ext-meta .sub{font-size:11px;color:var(--on-surface-variant);white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;}
+  .side-foot{
+    margin-top:auto;border-top:1px solid var(--outline-variant);padding:10px 12px;
+    display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--on-surface-variant);
+  }
+  .ext-main{flex:1;min-width:0;padding:16px 18px 22px;display:flex;flex-direction:column;gap:12px;}
+  .d-head{display:flex;gap:12px;align-items:flex-start;}
+  .d-avatar{
+    width:44px;height:44px;border-radius:13px;background:var(--primary);color:var(--on-primary);
+    display:grid;place-items:center;flex:0 0 auto;
+  }
+  .d-title{font-size:17px;font-weight:600;display:flex;align-items:center;gap:9px;flex-wrap:wrap;}
+  .d-slug{font-family:var(--font-mono);font-size:11.5px;color:var(--on-surface-variant);}
+  .d-desc{font-size:12.5px;color:var(--on-surface-variant);margin-top:3px;max-width:760px;}
+  .d-actions{margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap;}
+  .statbar{
+    display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    background:var(--surface-low);border:1px solid var(--outline-variant);
+    border-radius:var(--r-m);padding:10px 13px;font-size:12.5px;
+  }
+  .statbar .k{color:var(--on-surface-variant);}
+  .statbar .sp{flex:1;}
+  .sec{background:var(--surface);border:1px solid var(--outline-variant);
+       border-radius:var(--r-m);overflow:hidden;}
+  .sec-hd{
+    display:flex;align-items:center;gap:9px;padding:11px 13px;border-bottom:1px solid var(--outline-variant);
+    font-size:13px;font-weight:600;
+  }
+  .sec-hd .sp{flex:1;}
+  .sec-hd .cnt{font-size:11px;color:var(--on-surface-variant);font-weight:400;}
+  .sec-bd{padding:12px 13px;}
+  table.tbl{width:100%;border-collapse:collapse;font-size:12.5px;}
+  table.tbl th{
+    text-align:left;font-weight:500;color:var(--on-surface-variant);font-size:11.5px;
+    padding:6px 8px;border-bottom:1px solid var(--outline-variant);white-space:nowrap;
+    background:var(--surface-low);
+  }
+  table.tbl td{padding:8px;border-bottom:1px solid var(--outline-variant);vertical-align:middle;}
+  table.tbl tr:last-child td{border-bottom:0;}
+  table.tbl td.act{text-align:right;white-space:nowrap;}
+  table.tbl td.act .icon-btn{display:inline-grid;}
+  .sel-box{
+    display:inline-flex;align-items:center;gap:6px;background:var(--surface-container);
+    border:1px solid var(--outline-variant);border-radius:8px;padding:3px 8px;font-size:12px;
+    white-space:nowrap;color:var(--on-surface);
+  }
+  .sel-box svg{width:12px;height:12px;opacity:.6}
+  .foot-stat{
+    display:flex;align-items:center;gap:10px;padding:9px 13px;border-top:1px solid var(--outline-variant);
+    font-size:11.5px;color:var(--on-surface-variant);background:var(--surface-low);flex-wrap:wrap;
+  }
+  .logline{
+    display:flex;gap:10px;align-items:baseline;font-family:var(--font-mono);font-size:11.5px;
+    padding:6px 0;border-bottom:1px dashed var(--outline-variant);color:var(--mono-fg);
+  }
+  .logline:last-child{border-bottom:0;}
+  .logline .t{color:var(--on-surface-variant);flex:0 0 auto;}
+  .logline .ok{color:var(--ok);} .logline .er{color:var(--err-fg);}
+  .logline .ds{color:var(--key-fg);}
+
+  /* ============================================================
+     画板② 新建 / 编辑表单
+     ============================================================ */
+  .form-wrap{display:grid;grid-template-columns:1fr 320px;gap:0;}
+  @media (max-width:1100px){.form-wrap{grid-template-columns:1fr;}}
+  .form-main{padding:16px 18px;display:flex;flex-direction:column;gap:14px;min-width:0;}
+  .form-side{
+    padding:16px;background:var(--surface-low);border-left:1px solid var(--outline-variant);
+    display:flex;flex-direction:column;gap:12px;
+  }
+  .field{display:flex;flex-direction:column;gap:5px;}
+  .field label{font-size:12px;color:var(--on-surface-variant);}
+  .inp{
+    background:var(--surface);border:1px solid var(--outline);border-radius:var(--r-s);
+    padding:8px 11px;font-size:13px;display:flex;align-items:center;gap:8px;min-height:38px;
+  }
+  .inp.mono{font-family:var(--font-mono);font-size:12px;}
+  .inp .sp{flex:1;}
+  .inp.disabled{background:var(--surface-container);color:var(--on-surface-variant);}
+  .hint{font-size:11.5px;color:var(--on-surface-variant);}
+  .arg-row{display:flex;align-items:center;gap:8px;background:var(--surface-container);
+    border-radius:var(--r-s);padding:7px 10px;font-family:var(--font-mono);font-size:12px;}
+  .arg-row .idx{color:var(--on-surface-variant);font-size:11px;flex:0 0 auto;}
+  .arg-row .sp{flex:1;}
+  .slotcard{
+    background:var(--surface);border:1px solid var(--outline-variant);border-radius:var(--r-m);
+    padding:10px 11px;display:flex;flex-direction:column;gap:7px;
+  }
+  .slotcard .r1{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  .slotcard .sp{flex:1;}
+
+  /* ============================================================
+     画板③④⑤ 弹层 / 会话内
+     ============================================================ */
+  .dlg{
+    width:min(560px,100%);background:var(--surface);border:1px solid var(--outline-variant);
+    border-radius:var(--r-l);box-shadow:var(--shadow-2);overflow:hidden;
+  }
+  .dlg.wide{width:min(760px,100%);}
+  .dlg-hd{padding:14px 16px 4px;font-size:15px;font-weight:600;display:flex;align-items:center;gap:9px;}
+  .dlg-bd{padding:10px 16px 4px;display:flex;flex-direction:column;gap:10px;font-size:13px;}
+  .dlg-ft{padding:12px 16px 14px;display:flex;justify-content:flex-end;gap:8px;}
+  .stage{
+    background:var(--surface-low);padding:18px;display:flex;gap:18px;
+    align-items:flex-start;flex-wrap:wrap;border-radius:0 0 var(--r-l) var(--r-l);
+  }
+  /* 会话 */
+  .chat{padding:14px;display:flex;flex-direction:column;gap:12px;background:var(--surface-low);}
+  .msg{background:var(--surface);border:1px solid var(--outline-variant);border-radius:var(--r-m);
+       padding:11px 13px;font-size:13px;max-width:760px;}
+  .msg.user{background:var(--primary-soft);border-color:transparent;align-self:flex-end;}
+  .tc{border:1px solid var(--outline-variant);border-radius:var(--r-m);overflow:hidden;
+      background:var(--surface);max-width:760px;}
+  .tc-hd{display:flex;align-items:center;gap:8px;padding:9px 12px;
+    border-bottom:1px solid var(--outline-variant);background:var(--surface-low);font-size:12.5px;}
+  .tc-hd .sp{flex:1;}
+  .tc-body{padding:10px 12px;display:flex;flex-direction:column;gap:8px;}
+  .kvline{display:flex;gap:8px;font-size:12px;}
+  .kvline .k{color:var(--on-surface-variant);flex:0 0 62px;}
+  pre.snip{
+    margin:0;background:var(--code-bg);border-radius:var(--r-s);padding:9px 11px;
+    font-family:var(--font-mono);font-size:11.5px;color:var(--mono-fg);
+    white-space:pre-wrap;word-break:break-all;line-height:1.5;
+  }
+  .tc.fail{border-color:var(--err-bar);}
+  .tc.fail .tc-hd{background:var(--err-bg);color:var(--err-fg);}
+  .composer{background:var(--surface);border-top:1px solid var(--outline-variant);padding:10px 12px;}
+  .composer .box{
+    border:1px solid var(--outline);border-radius:var(--r-m);padding:9px 11px;font-size:12.5px;
+    color:var(--on-surface-variant);background:var(--surface-low);
+  }
+  .composer .row{display:flex;gap:7px;margin-top:9px;align-items:center;flex-wrap:wrap;}
+  .menu{
+    background:var(--surface);border:1px solid var(--outline-variant);border-radius:var(--r-m);
+    box-shadow:var(--shadow-2);padding:6px;min-width:266px;
+  }
+  .menu .mi{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:8px;font-size:12.5px;}
+  .menu .mi .sp{flex:1;}
+  .menu .mi.hd{font-size:11px;color:var(--on-surface-variant);padding:6px 10px 4px;
+    text-transform:uppercase;letter-spacing:.3px;}
+  .menu .div{border-top:1px solid var(--outline-variant);margin:5px 4px;}
+  .dot-st{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;}
+  .dot-st.miss{background:var(--err-bar);}
+  .dot-st.off{background:var(--surface-highest);}
+
+  /* ---------- 手机框 ---------- */
+  .phone{
+    width:330px;flex:0 0 auto;background:var(--surface);border:1px solid var(--outline);
+    border-radius:26px;overflow:hidden;box-shadow:var(--shadow-2);display:flex;flex-direction:column;
+  }
+  .ph-bar{height:44px;display:flex;align-items:center;gap:8px;padding:0 12px;
+    border-bottom:1px solid var(--outline-variant);font-size:14px;font-weight:600;}
+  .ph-body{padding:12px;display:flex;flex-direction:column;gap:10px;min-height:520px;}
+  .acc{border:1px solid var(--outline-variant);border-radius:var(--r-m);overflow:hidden;}
+  .acc-hd{display:flex;align-items:center;gap:9px;padding:10px 12px;background:var(--surface-low);
+    font-size:12.5px;font-weight:600;}
+  .acc-hd .sp{flex:1;}
+  .acc-bd{padding:11px 12px;display:flex;flex-direction:column;gap:9px;border-top:1px solid var(--outline-variant);}
+
+  /* ---------- 规格表 / 流程 ---------- */
+  .spec{width:100%;border-collapse:collapse;font-size:12.5px;}
+  .spec th,.spec td{border:1px solid var(--outline-variant);padding:7px 10px;text-align:left;vertical-align:top;}
+  .spec th{background:var(--surface-container);font-weight:600;font-size:12px;}
+  .spec code{background:var(--code-bg);border-radius:5px;padding:1px 5px;font-size:11.5px;color:var(--mono-fg);}
+  .flow{display:flex;align-items:stretch;gap:10px;flex-wrap:wrap;}
+  .step{
+    flex:1 1 200px;min-width:200px;background:var(--surface);border:1px solid var(--outline-variant);
+    border-radius:var(--r-m);padding:12px;position:relative;
+  }
+  .step .n{
+    width:22px;height:22px;border-radius:50%;background:var(--primary);color:var(--on-primary);
+    display:grid;place-items:center;font-size:12px;font-weight:700;margin-bottom:7px;
+  }
+  .step h4{margin:0 0 4px;font-size:13px;}
+  .step p{margin:0;font-size:11.5px;color:var(--on-surface-variant);line-height:1.5;}
+  .arrow{align-self:center;color:var(--on-surface-variant);flex:0 0 auto;}
+</style>
+</head>
+<body>
+
+<!-- 图标：Material Symbols 等价线性 SVG（无字体环境不出豆腐块） -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 6.5L9 12l5.5 5.5"/></symbol>
+  <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="M9.5 6.5L15 12l-5.5 5.5"/></symbol>
+  <symbol id="i-chevd" viewBox="0 0 24 24"><path d="M6.5 9.5L12 15l5.5-5.5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15.2 15.2L20 20"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></symbol>
+  <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M10 4.5a2 2 0 014 0V6h2.5A1.5 1.5 0 0118 7.5V10h1.5a2 2 0 010 4H18v2.5a1.5 1.5 0 01-1.5 1.5H7.5A1.5 1.5 0 016 16.5V14H4.5a2 2 0 010-4H6V7.5A1.5 1.5 0 017.5 6H10z"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.5" cy="12" r="4"/><path d="M12.3 12H20l-1.4 2.4"/><path d="M17 12v2.6"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 10l2.5 2L7 14M12.5 14.5H17"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 17.5a4 4 0 01-.4-8A5.5 5.5 0 0117 9.6a3.9 3.9 0 011 6.9z"/></symbol>
+  <symbol id="i-api" viewBox="0 0 24 24"><path d="M9 7.5L4.5 12 9 16.5M15 7.5L19.5 12 15 16.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19 12a7 7 0 11-2.1-5"/><path d="M20 4v4.2h-4.2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M6.5 8.5h11l-.8 10.2a1.5 1.5 0 01-1.5 1.3H8.8a1.5 1.5 0 01-1.5-1.3z"/><path d="M9.5 8.5V6a1.5 1.5 0 011.5-1.5h2A1.5 1.5 0 0114.5 6v2.5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="10.5" height="10.5" rx="2"/><path d="M15 9V6a2 2 0 00-2-2H6.5A1.5 1.5 0 005 6v7a2 2 0 002 2h2"/></symbol>
+  <symbol id="i-desc" viewBox="0 0 24 24"><path d="M6 3.5h7l5 5v12a1 1 0 01-1 1H6a1 1 0 01-1-1v-16a1 1 0 011-1z"/><path d="M13 3.5V8h5"/><path d="M8 13h8M8 16.5h6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 4.5l6.5 2.4v5.6c0 4-2.7 6.7-6.5 8-3.8-1.3-6.5-4-6.5-8V6.9z"/><path d="M9.6 12.2l1.8 1.8 3.2-3.4"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4.5l8 14H4z"/><path d="M12 9.5v4.5M12 16.6v.9"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8.2v.1"/></symbol>
+  <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M4 12s3.2-5.5 8-5.5 8 5.5 8 5.5a13 13 0 01-2.6 3.1"/><path d="M9.6 9.9A3.5 3.5 0 0112 8.5a3.5 3.5 0 012.4 5.9"/><path d="M4 20L20 4"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V5.5"/><path d="M8 9.5L12 5.5l4 4"/><path d="M5 15v3.5A1.5 1.5 0 006.5 20h11a1.5 1.5 0 001.5-1.5V15"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 5v10.5"/><path d="M8 11.5l4 4 4-4"/><path d="M5 15v3.5A1.5 1.5 0 006.5 20h11a1.5 1.5 0 001.5-1.5V15"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a3.5 3.5 0 010-5l2.5-2.5a3.5 3.5 0 015 5L16 12"/><path d="M14 10a3.5 3.5 0 010 5l-2.5 2.5a3.5 3.5 0 01-5-5L8 12"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 014.5 6h4l2 2.4h7A1.5 1.5 0 0119 10v7.5A1.5 1.5 0 0117.5 19h-13A1.5 1.5 0 013 17.5z"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4.5 6.5A2 2 0 016.5 4.5h11a2 2 0 012 2v7a2 2 0 01-2 2H9.5L5 19v-3.5a2 2 0 01-.5-1.3z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 1.8"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.8l12 7.2-12 7.2z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="10" rx="1.6"/><path d="M2.5 18.5h19"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="6" rx="1.6"/><rect x="4" y="13" width="16" height="6" rx="1.6"/><path d="M7.5 8h.1M7.5 16h.1"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 5.5L4 7.5v11l5-2 6 2 5-2v-11l-5 2z"/><path d="M9 5.5v11M15 7.5v11"/></symbol>
+  <symbol id="i-web" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16"/><path d="M12 4a12 12 0 010 16 12 12 0 010-16z"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M6 4h9l4 4v12H6z"/><path d="M15 4v4h4"/><path d="M9 12h7M9 16h5"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="18.5" r="1.3"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11L12 4.5 20 11v8a1 1 0 01-1 1h-4v-5.5H9V20H5a1 1 0 01-1-1z"/></symbol>
+  <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9 5.5a2.5 2.5 0 00-2.5 2.5A2.5 2.5 0 005 13a2.5 2.5 0 002 4.4A2.5 2.5 0 0012 19V6.5A2 2 0 009 5.5z"/><path d="M15 5.5A2.5 2.5 0 0117.5 8 2.5 2.5 0 0119 13a2.5 2.5 0 01-2 4.4A2.5 2.5 0 0112 19"/></symbol>
+</svg>
+
+<div class="page">
+
+  <div class="doc-head">
+    <div>
+      <h1>XChat · 扩展应用（外部 API / MCP）UI 设计图</h1>
+      <p>
+        把外部能力做成可安装的「扩展应用」：每个扩展 = <b>工具清单</b> + <b>环境变量槽位表</b>。
+        真实密钥只在本机解析（系统环境变量 / 应用内保管库），由宿主在调用侧注入 ——
+        模型侧只见 <code>${VAR_NAME}</code>，密钥不进消息、不进会话 XML、不发往 LLM API。
+        方案正文见 <code>docs/EXTENSION_APPS_DESIGN.md</code>。
+      </p>
+    </div>
+    <div class="doc-actions">
+      <button class="btn" onclick="toggleTheme()">
+        <svg class="ico"><use href="#i-eyeoff"/></svg><span>深浅色切换</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="swatches" style="display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 0;">
+    <span class="chip"><svg class="ico s14"><use href="#i-key"/></svg>密钥恒掩码</span>
+    <span class="chip"><svg class="ico s14"><use href="#i-shield"/></svg>复用 0–3 审批等级</span>
+    <span class="chip"><svg class="ico s14"><use href="#i-warn"/></svg>缺槽位 = 硬失败，不静默留空</span>
+    <span class="chip"><svg class="ico s14"><use href="#i-upload"/></svg>导出/同步不带值</span>
+    <span class="chip"><svg class="ico s14"><use href="#i-laptop"/></svg>stdio 仅桌面</span>
+  </div>
+
+  <!-- ============================================================
+       画板①
+       ============================================================ -->
+  <section class="board">
+    <div class="board-title">
+      <h2>① 扩展应用页（桌面 ≥1100，双栏）</h2>
+      <span>入口：侧栏 ☰ 更多 → 扩展应用</span>
+      <code>左 300 / 右自适应</code>
+    </div>
+    <div class="frame">
+      <div class="appbar">
+        <button class="icon-btn"><svg class="ico s18"><use href="#i-back"/></svg></button>
+        <h3>扩展应用</h3>
+        <span class="b idle"><i></i>1 个缺密钥</span>
+        <span class="sp"></span>
+        <button class="btn ghost sm"><svg class="ico s14"><use href="#i-upload"/></svg>导入<svg class="ico s14 caret"><use href="#i-chevd"/></svg></button>
+        <button class="btn ghost sm"><svg class="ico s14"><use href="#i-download"/></svg>导出</button>
+        <button class="btn primary sm"><svg class="ico s14"><use href="#i-plus"/></svg>新建扩展<svg class="ico s14 caret"><use href="#i-chevd"/></svg></button>
+      </div>
+      <div class="ext-page">
+
+        <!-- 左列 -->
+        <aside class="ext-side">
+          <div class="side-search">
+            <svg class="ico s14"><use href="#i-search"/></svg><span>搜索扩展 / 工具名</span>
+          </div>
+          <div class="side-filters">
+            <span class="chip on">全部 6</span>
+            <span class="chip">MCP 4</span>
+            <span class="chip">HTTP API 2</span>
+            <span class="chip">已启用 4</span>
+          </div>
+
+          <div class="ext-row sel">
+            <div class="ext-ico"><svg class="ico s18"><use href="#i-map"/></svg></div>
+            <div class="ext-meta">
+              <div class="nm">高德地图</div>
+              <div class="sub">amap · MCP 本机进程</div>
+            </div>
+            <span class="b run"><i></i>运行中</span>
+          </div>
+          <div class="ext-row">
+            <div class="ext-ico"><svg class="ico s18"><use href="#i-web"/></svg></div>
+            <div class="ext-meta">
+              <div class="nm">Tavily 搜索</div>
+              <div class="sub">tavily · MCP 远程</div>
+            </div>
+            <span class="b err"><i></i>缺密钥</span>
+          </div>
+          <div class="ext-row">
+            <div class="ext-ico"><svg class="ico s18"><use href="#i-note"/></svg></div>
+            <div class="ext-meta">
+              <div class="nm">企业微信文档</div>
+              <div class="sub">wecom · HTTP API</div>
+            </div>
+            <span class="b run"><i></i>运行中</span>
+          </div>
+          <div class="ext-row">
+            <div class="ext-ico gy"><svg class="ico s18"><use href="#i-server"/></svg></div>
+            <div class="ext-meta">
+              <div class="nm">文件系统（本地）</div>
+              <div class="sub">fs · MCP 本机进程</div>
+            </div>
+            <span class="b busy"><i></i>连接中</span>
+          </div>
+          <div class="ext-row">
+            <div class="ext-ico gy"><svg class="ico s18"><use href="#i-term"/></svg></div>
+            <div class="ext-meta">
+              <div class="nm">GitHub Issues</div>
+              <div class="sub">gh · MCP 本机进程</div>
+            </div>
+            <span class="b warn"><i></i>握手超时</span>
+          </div>
+          <div class="ext-row">
+            <div class="ext-ico gy"><svg class="ico s18"><use href="#i-puzzle"/></svg></div>
+            <div class="ext-meta">
+              <div class="nm">内部翻译服务</div>
+              <div class="sub">trans · HTTP API</div>
+            </div>
+            <span class="b off"><i></i>已停用</span>
+          </div>
+
+          <div class="side-foot">
+            <svg class="ico s14"><use href="#i-warn"/></svg>
+            <span>检测到 2 个残留 server 进程 · <b style="color:var(--primary)">清理</b></span>
+          </div>
+        </aside>
+
+        <!-- 右详情 -->
+        <div class="ext-main">
+          <div class="d-head">
+            <div class="d-avatar"><svg class="ico s24"><use href="#i-map"/></svg></div>
+            <div style="min-width:0">
+              <div class="d-title">
+                高德地图
+                <span class="b type"><svg class="ico s14"><use href="#i-term"/></svg>MCP · 本机进程</span>
+                <span class="d-slug">amap</span>
+              </div>
+              <div class="d-desc">
+                地理编码 / 逆编码、路径规划、周边搜索。密钥在 shell 里
+                <code>export AMAP_MAPS_API_KEY=…</code>，XChat 不落盘、不发给模型。
+              </div>
+            </div>
+            <div class="d-actions">
+              <span class="switch on"></span>
+              <button class="btn sm ghost"><svg class="ico s14"><use href="#i-refresh"/></svg>重连</button>
+              <button class="btn sm ghost"><svg class="ico s14"><use href="#i-desc"/></svg>日志</button>
+              <button class="btn sm ghost">编辑</button>
+              <button class="btn sm danger"><svg class="ico s14"><use href="#i-trash"/></svg></button>
+            </div>
+          </div>
+
+          <div class="statbar">
+            <span class="b run"><i></i>已连接</span>
+            <span><span class="k">工具</span> 3 / 21 已启用</span>
+            <span><span class="k">上次握手</span> 12 秒前</span>
+            <span><span class="k">进程</span> npx -y @amap/amap-maps-mcp-server（PID 48120）</span>
+            <span><span class="k">工作目录</span> 会话 sandbox</span>
+            <span class="sp"></span>
+            <button class="btn sm ghost"><svg class="ico s14"><use href="#i-shield"/></svg>密钥泄漏自检</button>
+          </div>
+
+          <!-- 密钥与环境 -->
+          <div class="sec">
+            <div class="sec-hd">
+              <svg class="ico s18" style="color:var(--primary)"><use href="#i-key"/></svg>
+              密钥与环境
+              <span class="cnt">3 个槽位 · 1 个未解析</span>
+              <span class="sp"></span>
+              <button class="btn sm ghost"><svg class="ico s14"><use href="#i-plus"/></svg>添加槽位</button>
+            </div>
+            <div class="sec-bd" style="padding-top:10px">
+              <div class="note key" style="margin-bottom:10px">
+                <svg class="ico s14" style="vertical-align:-2px"><use href="#i-shield"/></svg>
+                真实值只在本机解析：不进对话消息、不进工具参数、不进会话 XML 与日志、不参与导出与同步。
+                <b>可复制的只有变量名。</b>
+              </div>
+              <table class="tbl">
+                <thead><tr>
+                  <th style="width:196px">变量名</th><th style="width:142px">来源</th>
+                  <th style="width:186px">值</th><th style="width:60px">必需</th>
+                  <th>说明 / 操作</th>
+                </tr></thead>
+                <tbody>
+                  <tr>
+                    <td><span class="varname">AMAP_MAPS_API_KEY</span></td>
+                    <td><span class="src sys"><svg class="ico"><use href="#i-laptop"/></svg>系统环境变量</span></td>
+                    <td><span class="mask">••••••••••3f2a<span class="mini">len 32</span></span></td>
+                    <td>必需</td>
+                    <td class="act">
+                      <span class="mini" style="margin-right:8px;color:var(--ok)">✓ 测试通过 340ms</span>
+                      <button class="icon-btn" title="填写"><svg class="ico"><use href="#i-eyeoff"/></svg></button>
+                      <button class="icon-btn" title="复制变量名"><svg class="ico"><use href="#i-copy"/></svg></button>
+                      <button class="icon-btn" title="清除"><svg class="ico"><use href="#i-close"/></svg></button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><span class="varname">AMAP_QUOTA_TOKEN</span></td>
+                    <td><span class="src vault"><svg class="ico"><use href="#i-key"/></svg>应用内保管库</span></td>
+                    <td><span class="mask">••••••••••b71c<span class="mini">len 40</span></span></td>
+                    <td>可选</td>
+                    <td class="act">
+                      <span class="mini" style="margin-right:8px">仅本机保管库 · 不同步不导出</span>
+                      <button class="icon-btn"><svg class="ico"><use href="#i-eyeoff"/></svg></button>
+                      <button class="icon-btn"><svg class="ico"><use href="#i-copy"/></svg></button>
+                      <button class="icon-btn"><svg class="ico"><use href="#i-close"/></svg></button>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><span class="varname">AMAP_BASE_URL</span></td>
+                    <td><span class="src def"><svg class="ico"><use href="#i-info"/></svg>默认值</span></td>
+                    <td><span class="mono" style="font-size:12px">https://restapi.amap.com</span></td>
+                    <td>可选</td>
+                    <td class="act"><button class="icon-btn" title="编辑"><svg class="ico"><use href="#i-note"/></svg></button></td>
+                  </tr>
+                  <tr style="background:var(--err-bg)">
+                    <td><span class="varname">AMAP_ENTERPRISE_KEY</span></td>
+                    <td><span class="src miss"><svg class="ico"><use href="#i-warn"/></svg>未解析</span></td>
+                    <td><span class="mini" style="color:var(--err-fg)">—— 调用会直接失败，不会替换成空串 ——</span></td>
+                    <td>必需</td>
+                    <td class="act"><button class="btn sm primary">填写</button></td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="foot-stat" style="border-top:0">
+                <svg class="ico s14"><use href="#i-info"/></svg>
+                解析顺序：系统环境变量 → 应用内保管库 → 槽位默认值。
+                移动端读不到系统环境变量，一律落保管库（术语仍是「环境变量槽位」）。
+              </div>
+            </div>
+          </div>
+
+          <!-- 工具 -->
+          <div class="sec">
+            <div class="sec-hd">
+              <svg class="ico s18" style="color:var(--primary)"><use href="#i-puzzle"/></svg>
+              工具
+              <span class="cnt">服务端上报 21 个 · 已启用 3 个</span>
+              <span class="sp"></span>
+              <button class="btn sm ghost">全选</button>
+              <button class="btn sm ghost">全不选</button>
+              <button class="btn sm ghost"><svg class="ico s14"><use href="#i-refresh"/></svg>同步工具清单</button>
+            </div>
+            <table class="tbl">
+              <thead><tr>
+                <th style="width:34px"></th><th style="width:180px">工具（模型侧名）</th>
+                <th>说明</th><th style="width:118px">审批等级</th>
+                <th style="width:76px">调用</th><th style="width:96px">操作</th>
+              </tr></thead>
+              <tbody>
+                <tr>
+                  <td><span class="check on"><svg><use href="#i-check"/></svg></span></td>
+                  <td class="mono" style="font-size:12px">amap__maps_geo</td>
+                  <td>把结构化地址转成经纬度 <span class="b" style="background:var(--key-bg);color:var(--key-fg)">宿主注入鉴权</span></td>
+                  <td><span class="sel-box">2 · 普通/自动<svg><use href="#i-chevd"/></svg></span></td>
+                  <td class="mono">17</td>
+                  <td class="act"><button class="icon-btn"><svg class="ico"><use href="#i-desc"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><span class="check on"><svg><use href="#i-check"/></svg></span></td>
+                  <td class="mono" style="font-size:12px">amap__maps_direction_driving</td>
+                  <td>驾车路径规划</td>
+                  <td><span class="sel-box">2 · 普通/自动<svg><use href="#i-chevd"/></svg></span></td>
+                  <td class="mono">6</td>
+                  <td class="act"><button class="icon-btn"><svg class="ico"><use href="#i-desc"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><span class="check on"><svg><use href="#i-check"/></svg></span></td>
+                  <td class="mono" style="font-size:12px">amap__maps_search_around</td>
+                  <td>周边搜索（关键字 + 半径）</td>
+                  <td><span class="sel-box">1 · 仅普通<svg><use href="#i-chevd"/></svg></span></td>
+                  <td class="mono">2</td>
+                  <td class="act"><button class="icon-btn"><svg class="ico"><use href="#i-desc"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><span class="check"></span></td>
+                  <td class="mono" style="font-size:12px">amap__maps_distance</td>
+                  <td class="mini">距离测量 · 未启用，schema 不注入上下文</td>
+                  <td><span class="sel-box" style="opacity:.5">—</span></td>
+                  <td class="mini">0</td>
+                  <td class="act"><button class="icon-btn"><svg class="ico"><use href="#i-desc"/></svg></button></td>
+                </tr>
+                <tr>
+                  <td><span class="check"></span></td>
+                  <td class="mono" style="font-size:12px;opacity:.55">amap__maps_weather</td>
+                  <td class="mini" style="color:var(--err-fg)">已从服务端下线（保留名字供历史会话对齐）</td>
+                  <td><span class="sel-box" style="opacity:.5">—</span></td>
+                  <td class="mini">0</td>
+                  <td class="act"></td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="foot-stat">
+              <svg class="ico s14"><use href="#i-brain"/></svg>
+              已启用 3/21 · 工具 schema 约占用 <b style="color:var(--on-surface)">1.2k tokens</b> 上下文 ·
+              单条结果上限 24000 字符（可在高级里按工具调）
+            </div>
+          </div>
+
+          <!-- 高级 -->
+          <div class="sec">
+            <div class="sec-hd">
+              <svg class="ico s18"><use href="#i-term"/></svg>端点与高级
+              <span class="sp"></span>
+              <span class="mini">折叠<svg class="ico s14"><use href="#i-chevd"/></svg></span>
+            </div>
+            <div class="sec-bd">
+              <div class="kvline"><span class="k">启动命令</span>
+                <span class="mono" style="font-size:12px">npx -y @amap/amap-maps-mcp-server</span></div>
+              <div class="kvline"><span class="k">注入 env</span>
+                <span class="mono" style="font-size:12px">AMAP_MAPS_API_KEY=${AMAP_MAPS_API_KEY} · NO_PROXY=${NO_PROXY}</span></div>
+              <div class="kvline"><span class="k">工作目录</span>
+                <span class="mono" style="font-size:12px">当前会话 sandbox（默认，可覆写）</span></div>
+              <div class="kvline"><span class="k">超时</span>
+                <span class="mono" style="font-size:12px">握手 90s · 单调用 60s</span></div>
+              <div class="kvline"><span class="k">生命周期</span>
+                <span class="pill"><svg class="ico s14"><use href="#i-clock"/></svg>空闲 5 分钟后回收</span>
+                <span class="pill">常驻</span><span class="mini">（按需启动 = 默认）</span></div>
+            </div>
+          </div>
+
+          <!-- 最近调用 -->
+          <div class="sec">
+            <div class="sec-hd"><svg class="ico s18"><use href="#i-clock"/></svg>最近调用
+              <span class="cnt">本机 · 值已脱敏</span></div>
+            <div class="sec-bd" style="padding-top:4px">
+              <div class="logline"><span class="t">14:22:08</span>
+                <span class="ok">✓</span><span>amap__maps_geo · 340ms · 1.2KB</span>
+                <span class="ds">‹已脱敏:AMAP_MAPS_API_KEY›</span></div>
+              <div class="logline"><span class="t">14:21:55</span>
+                <span class="er">✕</span><span>amap__maps_search_around · 401 INVALID_USER_KEY · 180ms</span>
+                <span class="mini">结果脱敏 1 处</span></div>
+              <div class="logline"><span class="t">14:09:31</span>
+                <span class="er">✕</span><span>connect · 未解析槽位 AMAP_MAPS_API_KEY（去配置）</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="note">
+      左列状态徽标共 8 态（运行中 / 就绪 / 连接中 / 安装中 / 缺密钥 / 失败 / 已停用 / 桌面端专用），
+      与详情页状态条同口径。<b>任一必需槽位未解析 ⇒ 该扩展的工具不出现在会话里</b>
+      （宁可不给模型，也别给一个必挂的工具）。
+    </div>
+  </section>
+
+  <!-- ============================================================
+       画板②
+       ============================================================ -->
+  <section class="board">
+    <div class="board-title">
+      <h2>② 新建 / 编辑扩展应用</h2>
+      <span>三种类型共用外壳，字段按类型出现；右侧常驻 <code>${VAR}</code> 检测</span>
+    </div>
+
+    <div class="frame">
+      <div class="appbar" style="height:46px">
+        <button class="icon-btn"><svg class="ico s18"><use href="#i-back"/></svg></button>
+        <h3 style="font-size:14px">新建扩展应用</h3>
+        <span class="sp"></span>
+        <button class="btn sm ghost">取消</button>
+        <button class="btn sm primary">保存并连接</button>
+      </div>
+      <div class="form-wrap">
+        <div class="form-main">
+          <div class="field">
+            <label>类型</label>
+            <div class="seg">
+              <span class="on"><svg class="ico s14"><use href="#i-term"/></svg>MCP · 本机进程</span>
+              <span><svg class="ico s14"><use href="#i-cloud"/></svg>MCP · 远程服务</span>
+              <span><svg class="ico s14"><use href="#i-api"/></svg>HTTP API 封装</span>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:12px;flex-wrap:wrap">
+            <div class="field" style="flex:1 1 240px">
+              <label>名称（人话，用于界面与审批弹窗）</label>
+              <div class="inp"><span class="sp">高德地图</span></div>
+            </div>
+            <div class="field" style="flex:0 1 160px">
+              <label>slug（工具名前缀，仅小写字母数字）</label>
+              <div class="inp mono"><span class="sp">amap</span></div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>可执行文件</label>
+            <div class="inp mono"><span class="sp">npx</span><span class="mini">自动在 PATH 与常见安装位置探测</span></div>
+            <div class="hint"><svg class="ico s14" style="vertical-align:-2px;color:var(--warn-bar)"><use href="#i-warn"/></svg>
+              未检测到 <code>npx</code>：安装 Node 18+，或 <b style="color:var(--primary)">指定完整路径</b>。</div>
+          </div>
+
+          <div class="field">
+            <label>参数（逐项，避免 Windows 引号歧义）</label>
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div class="arg-row"><span class="idx">1</span><span>-y</span><span class="sp"></span><button class="icon-btn"><svg class="ico"><use href="#i-close"/></svg></button></div>
+              <div class="arg-row"><span class="idx">2</span><span>@amap/amap-maps-mcp-server</span><span class="sp"></span><button class="icon-btn"><svg class="ico"><use href="#i-close"/></svg></button></div>
+              <div class="arg-row"><span class="idx">3</span><span>-e <span style="color:var(--key-fg)">${AMAP_MAPS_API_KEY}</span></span><span class="sp"></span><button class="icon-btn"><svg class="ico"><use href="#i-close"/></svg></button></div>
+              <button class="btn sm ghost" style="align-self:flex-start"><svg class="ico s14"><use href="#i-plus"/></svg>新增参数</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>注入到子进程的环境变量（未在命令里写 <code>${}</code> 的槽位也会注入）</label>
+            <div class="inp mono"><span class="sp">AMAP_MAPS_API_KEY = ${AMAP_MAPS_API_KEY}</span><button class="icon-btn"><svg class="ico"><use href="#i-plus"/></svg></button></div>
+          </div>
+
+          <div class="field">
+            <label>超时与生命周期</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <span class="pill">握手 90 秒</span><span class="pill">单调用 60 秒</span>
+              <span class="pill">空闲 5 分钟回收</span><span class="pill">工作目录：会话 sandbox</span>
+            </div>
+          </div>
+
+          <div class="note warn">
+            <svg class="ico s14" style="vertical-align:-2px"><use href="#i-warn"/></svg>
+            保存不会把任何明文密钥写进扩展定义文件；值只写保管库。
+            定义文件可直接导出分享，<b>其中只有 <code>${VAR}</code> 引用</b>。
+          </div>
+        </div>
+
+        <!-- 右侧槽位检测 -->
+        <aside class="form-side">
+          <div style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600">
+            <svg class="ico s18" style="color:var(--primary)"><use href="#i-key"/></svg>
+            检测到 2 个环境变量引用
+          </div>
+          <div class="mini" style="margin-top:-4px">不用先想「要声明哪些槽位」：写完命令/URL 自动登记，逐条补值即可。</div>
+
+          <div class="slotcard">
+            <div class="r1">
+              <span class="varname">AMAP_MAPS_API_KEY</span><span class="sp"></span>
+              <span class="b err"><i></i>未解析</span>
+            </div>
+            <div class="mini">来源位：参数 3 <code>-e</code> · env AMAP_MAPS_API_KEY</div>
+            <div style="display:flex;gap:6px"><button class="btn sm primary">填写</button>
+              <button class="btn sm ghost">设为可选</button></div>
+          </div>
+
+          <div class="slotcard">
+            <div class="r1">
+              <span class="varname">NO_PROXY</span><span class="sp"></span>
+              <span class="b run"><i></i>系统环境变量</span>
+            </div>
+            <div class="mini">来源位：参数 --env · 值 <span class="mono">127.0.0.1,*.local</span></div>
+          </div>
+
+          <div class="sec" style="background:transparent;border:0;padding:0">
+            <div class="mini" style="font-weight:600;color:var(--on-surface)">类型切换后的字段</div>
+            <table class="tbl" style="margin-top:6px">
+              <tbody>
+                <tr><td style="width:96px"><b>MCP 远程</b></td><td class="mini">URL · Header 表（值支持 <code>${VAR}</code>）· 重连策略</td></tr>
+                <tr><td><b>HTTP 封装</b></td><td class="mini">每接口一行：工具名 / method / URL 模板 / 参数表 / 鉴权位 / 允许主机</td></tr>
+                <tr><td><b>共同</b></td><td class="mini">名称 · slug · 描述 · 默认审批等级 · 工具启用</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <div class="grid3" style="margin-top:18px">
+      <div class="frame" style="padding:14px">
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px">HTTP API 封装：一个接口 = 一个工具</div>
+        <table class="tbl">
+          <thead><tr><th style="width:34px"></th><th>工具 / method / URL 模板</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><span class="check on"><svg><use href="#i-check"/></svg></span></td>
+              <td>
+                <div class="mono" style="font-size:12px">wecom__send_doc</div>
+                <div class="mono" style="font-size:11.5px;color:var(--on-surface-variant)">
+                  POST https://qyapi.weixin.qq.com/cgi-bin/<span style="color:var(--key-fg)">${doc_id}</span>/append
+                </div>
+                <div class="mini">参数：doc_id(path, 必填) · content(body, string) — 其余字段由扩展固定值填充</div>
+              </td>
+            </tr>
+            <tr>
+              <td><span class="check on"><svg><use href="#i-check"/></svg></span></td>
+              <td>
+                <div class="mono" style="font-size:12px">wecom__get_doc</div>
+                <div class="mono" style="font-size:11.5px;color:var(--on-surface-variant)">
+                  GET https://qyapi.weixin.qq.com/cgi-bin/doc?token=${WECOM_DOC_TOKEN}
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="note">
+          鉴权位固定写在 Header：<span class="mono" style="font-size:11.5px">Authorization: Bearer ${WECOM_DOC_TOKEN}</span><br>
+          允许主机（只读，从 URL 模板自动带出）：<span class="mono" style="font-size:11.5px">qyapi.weixin.qq.com</span>
+          — 模型只能填声明过的参数位，<b>不能改写 host / path</b>。
+        </div>
+      </div>
+
+      <div class="frame" style="padding:14px">
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px">MCP 远程服务</div>
+        <div class="field" style="margin-bottom:8px">
+          <label>URL</label>
+          <div class="inp mono" style="font-size:12px"><span class="sp">https://mcp.tavily.com/mcp/?tavilyApiKey=<span style="color:var(--key-fg)">${TAVILY_API_KEY}</span></span></div>
+        </div>
+        <div class="field">
+          <label>Header</label>
+          <div class="arg-row"><span>Authorization</span><span>:</span><span>Bearer <span style="color:var(--key-fg)">${TAVILY_API_KEY}</span></span><span class="sp"></span></div>
+          <div class="arg-row"><span>x-app</span><span>:</span><span>XChat</span><span class="sp"></span></div>
+        </div>
+        <div class="note">远程类型在移动端可用（stdio 不行）；连接复用 = 每扩展一个共享连接，调用串行。</div>
+      </div>
+
+      <div class="frame" style="padding:14px">
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px">移动端（Android / iOS）差异</div>
+        <ul style="margin:0;padding-left:18px;font-size:12.5px;color:var(--on-surface-variant);line-height:1.75">
+          <li>「MCP · 本机进程」新建入口<b>置灰</b>，列表里该类型标注「桌面端专用」</li>
+          <li>读不到系统环境变量 ⇒ 来源恒显示「应用内保管库」，术语不变</li>
+          <li>后台被冻结时不保证长连接：会话里首次调用会重连（可能 1–3 秒），文案提前告知</li>
+          <li>填写密钥走底部抽屉 + 明文中转弹层（同模型服务页经验）</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       画板③
+       ============================================================ -->
+  <section class="board">
+    <div class="board-title">
+      <h2>③ 密钥槽位：四种状态 + 填写弹层 + 泄漏自检</h2>
+      <span>掩码规则：secret 恒 <code>••••••••</code> + 后 4 位 + 长度；无「复制值」</span>
+    </div>
+    <div class="stage">
+
+      <div class="dlg">
+        <div class="dlg-hd"><svg class="ico s18" style="color:var(--primary)"><use href="#i-key"/></svg>
+          填写 AMAP_MAPS_API_KEY</div>
+        <div class="dlg-bd">
+          <div class="note key" style="margin:0">
+            这个值不会进入对话，也不会发给模型。保存后本页只显示掩码。
+          </div>
+          <div class="field">
+            <label>值（来自 <a style="color:var(--primary)">console.amap.com</a> 的 Web 服务 Key）</label>
+            <div class="inp mono"><span class="sp">••••••••••••••••••••3f2a</span>
+              <button class="icon-btn" title="从剪贴板粘贴"><svg class="ico"><use href="#i-download"/></svg></button></div>
+            <div class="hint">粘贴失败通常是系统没给 XChat「读取剪贴板」权限；也可点下方「粘贴到明文框」中转。</div>
+          </div>
+          <div class="kvline"><span class="k">必需</span><span class="switch on"></span><span class="mini">未解析时该扩展的工具不注入会话</span></div>
+          <div class="kvline"><span class="k">密钥</span><span class="switch on"></span><span class="mini">关闭则变为可明文编辑的普通配置（如 base URL）</span></div>
+          <div class="kvline"><span class="k">落点</span><span class="pill"><svg class="ico s14"><use href="#i-laptop"/></svg>应用内保管库（0600）</span>
+            <span class="mini">想让值不落 XChat 盘：在 shell 里 export 同名变量，优先级更高</span></div>
+        </div>
+        <div class="dlg-ft">
+          <button class="btn ghost">粘贴到明文框</button>
+          <button class="btn ghost">取消</button>
+          <button class="btn primary">保存并测试</button>
+        </div>
+      </div>
+
+      <div class="dlg">
+        <div class="dlg-hd"><svg class="ico s18" style="color:var(--ok)"><use href="#i-shield"/></svg>
+          密钥泄漏自检</div>
+        <div class="dlg-bd">
+          <div class="mini">扫描 <code>sessions/*.xml</code> · <code>logs/</code> · 当前会话将要发出的请求体，
+            查找本机所有 secret 的字面出现。</div>
+          <table class="tbl">
+            <thead><tr><th>检查项</th><th style="width:110px">结果</th><th style="width:74px">命中</th></tr></thead>
+            <tbody>
+              <tr><td>会话 XML（42 个文件）</td><td><span class="b run"><i></i>干净</span></td><td class="mono">0</td></tr>
+              <tr><td>日志目录</td><td><span class="b run"><i></i>干净</span></td><td class="mono">0</td></tr>
+              <tr><td>出站请求体（当前会话）</td><td><span class="b run"><i></i>干净</span></td><td class="mono">0</td></tr>
+              <tr style="background:var(--warn-bg)"><td>扩展定义文件</td>
+                <td><span class="b warn"><i></i>含明文</span></td><td class="mono">1</td></tr>
+            </tbody>
+          </table>
+          <div class="note warn" style="margin:0">
+            <b>amap</b> 的定义文件参数 3 里出现疑似明文密钥（前缀 2f9a…）。
+            一键改写为 <code>${AMAP_MAPS_API_KEY}</code> 并把值移入保管库？
+          </div>
+        </div>
+        <div class="dlg-ft">
+          <button class="btn ghost">关闭</button>
+          <button class="btn ghost">重新扫描</button>
+          <button class="btn primary">修复这一处</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       画板④
+       ============================================================ -->
+  <section class="board">
+    <div class="board-title">
+      <h2>④ 从 <code>mcp.json</code> 导入（Claude Desktop / Cursor 格式）</h2>
+      <span>亮点：导入时顺手把裸密钥提成环境变量槽位</span>
+    </div>
+    <div class="stage">
+      <div class="dlg wide">
+        <div class="dlg-hd"><svg class="ico s18" style="color:var(--primary)"><use href="#i-upload"/></svg>
+          导入 MCP 配置</div>
+        <div class="dlg-bd">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <span class="pill"><svg class="ico s14"><use href="#i-folder"/></svg>选择文件…</span>
+            <span class="pill">粘贴 JSON</span>
+            <span class="mini">已解析 <b style="color:var(--on-surface)">3</b> 个 server，检测到 <b style="color:var(--err-fg)">2</b> 处明文密钥</span>
+          </div>
+          <table class="tbl">
+            <thead><tr><th style="width:34px"></th><th style="width:150px">server</th>
+              <th>端点</th><th style="width:210px">密钥处理</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><span class="check on"><svg><use href="#i-check"/></svg></span></td>
+                <td class="mono" style="font-size:12px">amap</td>
+                <td class="mono" style="font-size:11.5px;color:var(--on-surface-variant)">npx -y @amap/amap-maps-mcp-server</td>
+                <td><span class="b err"><i></i>env.AMAP_MAPS_API_KEY 明文</span>
+                  <div class="mini" style="margin-top:5px;display:flex;align-items:center;gap:6px">
+                    <span class="check on"><svg><use href="#i-check"/></svg></span>提取为槽位 → <code>${AMAP_MAPS_API_KEY}</code></div></td>
+              </tr>
+              <tr>
+                <td><span class="check on"><svg><use href="#i-check"/></svg></span></td>
+                <td class="mono" style="font-size:12px">tavily</td>
+                <td class="mono" style="font-size:11.5px;color:var(--on-surface-variant)">https://mcp.tavily.com/mcp/?tavilyApiKey=tvly-3x…</td>
+                <td><span class="b warn"><i></i>密钥在 URL 查询串</span>
+                  <div class="mini" style="margin-top:5px;display:flex;align-items:center;gap:6px">
+                    <span class="check on"><svg><use href="#i-check"/></svg></span>改写为 <code>?tavilyApiKey=${TAVILY_API_KEY}</code></div></td>
+              </tr>
+              <tr>
+                <td><span class="check on"><svg><use href="#i-check"/></svg></span></td>
+                <td class="mono" style="font-size:12px">filesystem</td>
+                <td class="mono" style="font-size:11.5px;color:var(--on-surface-variant)">npx -y @modelcontextprotocol/server-filesystem ~/docs</td>
+                <td><span class="b idle"><i></i>无需密钥</span>
+                  <div class="mini" style="margin-top:5px;display:flex;align-items:center;gap:6px">
+                    <svg class="ico s14" style="color:var(--warn-bar)"><use href="#i-warn"/></svg>
+                    可读写任意声明目录 ⇒ 默认审批等级 3</div></td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="note" style="margin:0">
+            slug 冲突策略：<b>重命名导入</b>（已有 <code>amap</code> → 新条目 <code>amap_2</code>）/
+            覆盖 / 跳过。导入后的定义里<b>只有 <code>${VAR}</code></b>；提取出的值写保管库，
+            并提示「建议改用系统环境变量」。
+          </div>
+        </div>
+        <div class="dlg-ft">
+          <button class="btn ghost">取消</button>
+          <button class="btn ghost">预览将写入的文件</button>
+          <button class="btn primary">导入 3 个扩展</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       画板⑤
+       ============================================================ -->
+  <section class="board">
+    <div class="board-title">
+      <h2>⑤ 会话内效果</h2>
+      <span>输入栏胶囊 · 工具调用卡 · 审批弹窗 · 发给 Agent 的说明（自证入口）</span>
+    </div>
+    <div class="grid2">
+
+      <!-- 输入栏 + 工具卡 -->
+      <div class="frame">
+        <div class="appbar" style="height:44px">
+          <svg class="ico s18"><use href="#i-chat"/></svg><h3 style="font-size:14px">帮我查一下公司的坐标并规划路线</h3>
+          <span class="sp"></span>
+          <span class="pill"><svg class="ico s14"><use href="#i-puzzle"/></svg>扩展 2</span>
+          <span class="pill"><svg class="ico s14"><use href="#i-refresh"/></svg>工具 6/40</span>
+        </div>
+        <div class="chat">
+          <div class="msg user">帮我查一下公司的坐标并规划路线</div>
+
+          <div class="tc">
+            <div class="tc-hd">
+              <svg class="ico s14" style="color:var(--primary)"><use href="#i-puzzle"/></svg>
+              <b>高德地图 · 地理编码</b>
+              <span class="mini mono">amap__maps_geo</span>
+              <span class="sp"></span><span class="b run"><i></i>已执行 · 340ms</span>
+            </div>
+            <div class="tc-body">
+              <div class="kvline"><span class="k">参数</span>
+                <span class="mono" style="font-size:11.5px">{ "address": "杭州市余杭区…", "city": "杭州" }</span></div>
+              <div class="kvline"><span class="k">鉴权</span>
+                <span class="mini">宿主注入 <code>${AMAP_MAPS_API_KEY}</code>（来源：系统环境变量）— 参数里没有 key 字段</span></div>
+              <pre class="snip">locations: 120.026139,30.284681  level: 城市</pre>
+            </div>
+          </div>
+
+          <div class="tc fail">
+            <div class="tc-hd">
+              <svg class="ico s14"><use href="#i-warn"/></svg><b>Tavily 搜索 · search</b>
+              <span class="sp"></span><span class="b err"><i></i>未执行</span>
+            </div>
+            <div class="tc-body">
+              <div class="mini">扩展「Tavily 搜索」缺少环境变量 <code>TAVILY_API_KEY</code>，
+                工具没有注入到本轮请求。</div>
+              <div style="display:flex;gap:8px"><button class="btn sm primary">去配置</button>
+                <button class="btn sm ghost">本次跳过</button></div>
+            </div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="box">输入消息…</div>
+          <div class="row">
+            <span class="pill"><svg class="ico s14"><use href="#i-folder"/></svg>项目文件夹</span>
+            <span class="pill"><svg class="ico s14"><use href="#i-shield"/></svg>自动</span>
+            <span class="pill on"><svg class="ico s14"><use href="#i-puzzle"/></svg>扩展 2<svg class="ico s14 caret"><use href="#i-chevd"/></svg></span>
+            <span class="pill">gpt-5-mini</span><span class="sp" style="flex:1"></span>
+            <span class="b type">联网</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 扩展胶囊下拉 -->
+      <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+        <div class="menu">
+          <div class="mi hd">本会话启用的扩展（临时停用不写全局）</div>
+          <div class="mi"><span class="dot-st"></span><span>高德地图</span>
+            <span class="mini mono">amap · 3 个工具</span><span class="sp"></span><span class="switch on"></span></div>
+          <div class="mi"><span class="dot-st off"></span><span>Tavily 搜索</span>
+            <span class="mini mono">缺 TAVILY_API_KEY</span><span class="sp"></span><span class="switch"></span></div>
+          <div class="mi"><span class="dot-st"></span><span>企业微信文档</span>
+            <span class="mini mono">wecom · 2 个工具</span><span class="sp"></span><span class="switch on"></span></div>
+          <div class="div"></div>
+          <div class="mi"><svg class="ico s14"><use href="#i-brain"/></svg><span>本会话由扩展提供工具</span>
+            <span class="sp"></span><b>5 个 · 约 2.1k tokens</b></div>
+          <div class="mi"><svg class="ico s14"><use href="#i-desc"/></svg><span>查看发给 Agent 的说明</span>
+            <span class="sp"></span><span class="mini">确认无密钥</span></div>
+          <div class="div"></div>
+          <div class="mi"><svg class="ico s14"><use href="#i-puzzle"/></svg><span>管理扩展应用…</span></div>
+        </div>
+
+        <!-- 审批弹窗 -->
+        <div class="dlg" style="width:min(520px,100%)">
+          <div class="dlg-hd"><svg class="ico s18" style="color:var(--warn-bar)"><use href="#i-shield"/></svg>
+            允许执行工具「amap__maps_geo」？</div>
+          <div class="dlg-bd">
+            <div class="mini">来自会话：帮我查一下公司的坐标并规划路线 · 14:22:05</div>
+            <div class="note warn" style="margin:0">
+              来自扩展「高德地图」（MCP · 本机进程）· 审批等级 2 · 会自动访问外部网络。<br>
+              鉴权由宿主注入，<b>密钥不会出现在下面的参数里，也不会写进会话记录。</b>
+            </div>
+            <pre class="snip">{
+  "address": "杭州市余杭区…",
+  "city": "杭州"
+}</pre>
+            <div class="kvline"><span class="k">目标</span>
+              <span class="mono" style="font-size:11.5px">https://restapi.amap.com/v3/geocode/geo?key=<span style="color:var(--key-fg)">${AMAP_MAPS_API_KEY}（已注入）</span></span></div>
+          </div>
+          <div class="dlg-ft">
+            <button class="btn ghost">拒绝</button>
+            <button class="btn primary">允许执行</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="note key" style="margin-top:16px">
+      <b>「查看发给 Agent 的说明」是本设计的自证入口</b>（与工具管理页同款弹层）：
+      展示模型实际收到的 description + JSON Schema，用户一眼能看到
+      <b>schema 里没有任何鉴权字段、没有任何密钥值</b>。
+    </div>
+  </section>
+
+  <!-- ============================================================
+       画板⑥
+       ============================================================ -->
+  <section class="board">
+    <div class="board-title">
+      <h2>⑥ 状态与异常态合集</h2>
+      <span>每种状态都要给「下一步动作」，不许只说「失败」</span>
+    </div>
+    <div class="grid3">
+      <div class="frame" style="padding:13px">
+        <span class="b err"><i></i>缺密钥</span>
+        <div class="mini" style="margin:7px 0">1 个必需槽位未解析，工具未注入会话。</div>
+        <div class="note warn" style="margin:0">在终端 <code>export AMAP_MAPS_API_KEY=…</code> 后重启；
+          或点「填写」写入应用内保管库。<b>不会替换成空串继续调用。</b>
+          <div style="margin-top:6px"><button class="btn sm primary">填写</button></div></div>
+      </div>
+      <div class="frame" style="padding:13px">
+        <span class="b warn"><i></i>未检测到运行环境</span>
+        <div class="mini" style="margin:7px 0">找不到 <code>npx</code>（node 未安装或不在 PATH）。</div>
+        <div class="note" style="margin:0">安装 Node 18+，或在「高级」里填 <code>npx</code> 的完整路径。
+          <div style="margin-top:6px"><button class="btn sm ghost">选择可执行文件…</button></div></div>
+      </div>
+      <div class="frame" style="padding:13px">
+        <span class="b warn"><i></i>安装中 / 预热</span>
+        <div class="mini" style="margin:7px 0"><code>npx -y …</code> 首次要下包，30–120 秒属正常。</div>
+        <div class="note" style="margin:0">已等待 42s / 上限 90s。
+          <div style="margin-top:6px"><button class="btn sm ghost">取消</button></div></div>
+      </div>
+      <div class="frame" style="padding:13px">
+        <span class="b err"><i></i>握手超时 / 进程退出</span>
+        <div class="mini" style="margin:7px 0">initialize 未在 90 秒内返回；进程退出码 1。</div>
+        <div class="note" style="margin:0">stderr 末 20 行可展开看。
+          <div style="margin-top:6px"><button class="btn sm ghost">看日志</button>
+            <button class="btn sm ghost">重连</button></div></div>
+      </div>
+      <div class="frame" style="padding:13px">
+        <span class="b err"><i></i>远程 401 / 403</span>
+        <div class="mini" style="margin:7px 0">服务端拒绝了鉴权 Header。</div>
+        <div class="note" style="margin:0">值已按掩码显示（<span class="mono">••••3f2a</span>），
+          请核对来源；响应体中的 key 回显已被脱敏后才写入记录。
+          <div style="margin-top:6px"><button class="btn sm ghost">重新填写</button></div></div>
+      </div>
+      <div class="frame" style="padding:13px">
+        <span class="b idle"><i></i>工具清单为空</span>
+        <div class="mini" style="margin:7px 0">server 连上了但 <code>list_tools</code> 返回 0 项。</div>
+        <div class="note" style="margin:0">该 server 只提供 prompts/resources（一期不支持）⇒
+          扩展标记为「无可用工具」，不占用会话上下文。</div>
+      </div>
+      <div class="frame" style="padding:13px">
+        <span class="b warn"><i></i>slug / 工具名冲突</span>
+        <div class="mini" style="margin:7px 0"><code>amap</code> 已存在；<code>maps_geo</code> 清洗后与内置工具重名。</div>
+        <div class="note warn" style="margin:0">保存被拦下：改 slug（推荐 <code>amap2</code>）或删除旧扩展。
+          <b>清洗规则稳定</b>，同一 server 重连后名字不变。</div>
+      </div>
+      <div class="frame" style="padding:13px">
+        <span class="b warn"><i></i>结果被截断</span>
+        <div class="mini" style="margin:7px 0">返回 480KB，按 24000 字符截断进上下文。</div>
+        <div class="note" style="margin:0">可在「高级 → 单工具结果上限」调大；
+          图片内容会落到沙箱并以图像形式回发。</div>
+      </div>
+      <div class="frame" style="padding:13px">
+        <span class="b off"><i></i>桌面端专用</span>
+        <div class="mini" style="margin:7px 0">移动端打不开 stdio 类型。</div>
+        <div class="note" style="margin:0">条目只读展示（可查看/编辑密钥）；
+          新建入口置灰并说明「本机进程需要桌面操作系统」。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       画板⑦
+       ============================================================ -->
+  <section class="board">
+    <div class="board-title">
+      <h2>⑦ 移动端</h2>
+      <span>push 全屏页，不动底部 <code>首页｜会话｜笔记</code> Tab（不变量 20）</span>
+    </div>
+    <div class="stage">
+      <div class="phone">
+        <div class="ph-bar"><button class="icon-btn"><svg class="ico s18"><use href="#i-back"/></svg></button>
+          扩展应用<span class="sp" style="flex:1"></span>
+          <button class="icon-btn"><svg class="ico s18"><use href="#i-plus"/></svg></button></div>
+        <div class="ph-body">
+          <div class="side-search" style="margin:0">
+            <svg class="ico s14"><use href="#i-search"/></svg><span>搜索扩展 / 工具名</span></div>
+          <div class="ext-row sel" style="margin:0">
+            <div class="ext-ico"><svg class="ico s18"><use href="#i-cloud"/></svg></div>
+            <div class="ext-meta"><div class="nm">Tavily 搜索</div>
+              <div class="sub">tavily · MCP 远程 · 4 个工具</div></div>
+            <span class="b err"><i></i>缺密钥</span></div>
+          <div class="ext-row" style="margin:0">
+            <div class="ext-ico"><svg class="ico s18"><use href="#i-api"/></svg></div>
+            <div class="ext-meta"><div class="nm">企业微信文档</div>
+              <div class="sub">wecom · HTTP API · 2 个工具</div></div>
+            <span class="b run"><i></i>运行中</span></div>
+          <div class="ext-row" style="margin:0;background:var(--surface-container)">
+            <div class="ext-ico gy"><svg class="ico s18"><use href="#i-term"/></svg></div>
+            <div class="ext-meta"><div class="nm" style="opacity:.6">高德地图</div>
+              <div class="sub">MCP 本机进程</div></div>
+            <span class="b off"><i></i>桌面端专用</span></div>
+
+          <div class="acc">
+            <div class="acc-hd"><svg class="ico s14"><use href="#i-key"/></svg>密钥与环境
+              <span class="sp"></span><span class="mini">1 个未解析</span></div>
+            <div class="acc-bd">
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="varname">TAVILY_API_KEY</span><span class="sp" style="flex:1"></span>
+                <span class="b err"><i></i>未解析</span></div>
+              <div class="mini">移动端读不到系统环境变量 ⇒ 值存应用内保管库（仅本机、不同步）。</div>
+              <button class="btn sm primary" style="align-self:flex-start">填写</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="phone">
+        <div class="ph-bar"><button class="icon-btn"><svg class="ico s18"><use href="#i-back"/></svg></button>
+          Tavily 搜索<span class="sp" style="flex:1"></span>
+          <span class="switch on"></span></div>
+        <div class="ph-body">
+          <div class="statbar" style="font-size:12px">
+            <span class="b err"><i></i>缺密钥</span>
+            <span class="k mini">远程 MCP · 4 个工具 · 上次连接失败 14:20</span></div>
+          <div class="acc">
+            <div class="acc-hd"><svg class="ico s14"><use href="#i-puzzle"/></svg>工具
+              <span class="sp"></span><span class="mini">2/4 已启用</span></div>
+            <div class="acc-bd">
+              <div style="display:flex;align-items:center;gap:9px">
+                <span class="check on"><svg><use href="#i-check"/></svg></span>
+                <div style="min-width:0"><div class="mono" style="font-size:12px">tavily__search</div>
+                  <div class="mini">联网检索 · 审批 2</div></div></div>
+              <div style="display:flex;align-items:center;gap:9px">
+                <span class="check on"><svg><use href="#i-check"/></svg></span>
+                <div style="min-width:0"><div class="mono" style="font-size:12px">tavily__extract</div>
+                  <div class="mini">正文抽取 · 审批 1</div></div></div>
+              <div style="display:flex;align-items:center;gap:9px;opacity:.65">
+                <span class="check"></span>
+                <div style="min-width:0"><div class="mono" style="font-size:12px">tavily__crawl</div>
+                  <div class="mini">未启用（schema 不注入）</div></div></div>
+            </div>
+          </div>
+          <div class="note key" style="margin:0">
+            填写密钥后需重连（移动端唤醒 App 首次调用会重连，可能 1–3 秒）。
+          </div>
+          <div class="acc">
+            <div class="acc-hd"><svg class="ico s14"><use href="#i-term"/></svg>端点与高级<span class="sp"></span>
+              <span class="mini">折叠</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       画板⑧
+       ============================================================ -->
+  <section class="board">
+    <div class="board-title"><h2>⑧ 尺寸规格 · 徽标规范 · 交互流程 · 安全不变量</h2></div>
+
+    <div class="frame" style="padding:16px">
+      <div style="font-size:14px;font-weight:600;margin-bottom:8px">尺寸规格</div>
+      <table class="spec">
+        <tbody>
+          <tr><th>页面左列宽</th><td><code>300</code>（<1100 单栏 push 详情）</td></tr>
+          <tr><th>扩展行 / 搜索框</th><td>行高 <code>52</code>；图标块 <code>34×34</code> 圆角 <code>10</code>；搜索框高 <code>36</code> 圆角 <code>12</code>，filled 无边框（同笔记/会话搜索框）</td></tr>
+          <tr><th>详情卡片</th><td>圆角 <code>12</code>、边框 <code>outlineVariant</code>、标题行高 <code>42</code>、内边距 <code>12/13</code></td></tr>
+          <tr><th>状态条</th><td>高 <code>42</code>，字号 <code>12.5</code>，键值间距 <code>14</code></td></tr>
+          <tr><th>槽位表</th><td>行高 <code>40</code>；变量名单元格 <code>200</code>、来源 <code>150</code>、值 <code>170</code>；掩码字号 <code>12 mono</code></td></tr>
+          <tr><th>工具表</th><td>行高 <code>40</code>；启用列 <code>34</code>、工具名列 <code>180</code>、审批列 <code>118</code></td></tr>
+          <tr><th>徽标</th><td>高 <code>18</code>、圆角 <code>999</code>、字号 <code>11</code>、圆点 <code>6×6</code></td></tr>
+          <tr><th>输入栏「扩展」胶囊</th><td>与其它 <code>ToolbarPill</code> 同尺寸；计数 <code>n</code> = 本会话启用的扩展数</td></tr>
+          <tr><th>弹层</th><td>常规 <code>560</code>、宽体 <code>760</code>、说明弹层 <code>640×460</code>（与工具管理页一致）</td></tr>
+          <tr><th>颜色</th><td>只用 <code>colorScheme.surface*/primary/error/tertiaryContainer</code> 派生，<b>零新增硬编码色值</b></td></tr>
+          <tr><th>字体</th><td>UI <code>NotoSansSC</code>；变量名 / 命令 / JSON <code>JetBrainsMono</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="frame" style="padding:16px;margin-top:18px">
+      <div style="font-size:14px;font-weight:600;margin-bottom:8px">徽标规范（状态 / 来源）</div>
+      <table class="spec">
+        <thead><tr><th style="width:180px">徽标</th><th style="width:150px">色彩令牌</th><th>含义与出现位置</th></tr></thead>
+        <tbody>
+          <tr><td><span class="b run"><i></i>运行中</span></td><td>tertiary/ok 派生</td>
+            <td>已握手且 ≥1 个工具启用；列表行 + 状态条</td></tr>
+          <tr><td><span class="b idle"><i></i>就绪</span></td><td>surfaceHigh</td>
+            <td>已启用未连接（按需启动前）</td></tr>
+          <tr><td><span class="b busy"><i></i>连接中/安装中</span></td><td>primary 16%</td>
+            <td>握手或预热进行中，带已等待秒数</td></tr>
+          <tr><td><span class="b err"><i></i>缺密钥</span></td><td>errorContainer</td>
+            <td>存在未解析的必需槽位 ⇒ 工具不注入会话（列表行 + 会话胶囊 + 失败卡三处一致）</td></tr>
+          <tr><td><span class="b warn"><i></i>失败/超时/冲突</span></td><td>warn 令牌</td>
+            <td>可重试的异常，必须带动作按钮</td></tr>
+          <tr><td><span class="b off"><i></i>已停用 / 桌面端专用</span></td><td>surface + outline</td>
+            <td>灰显，不参与会话工具列表</td></tr>
+          <tr><td><span class="src sys"><svg class="ico"><use href="#i-laptop"/></svg>系统环境变量</span></td><td>ok</td>
+            <td>值来自 <code>Platform.environment</code>，XChat 不落盘（桌面）</td></tr>
+          <tr><td><span class="src vault"><svg class="ico"><use href="#i-key"/></svg>应用内保管库</span></td><td>primary</td>
+            <td>值来自 <code>extensions/vault.json</code>（0600，不同步、不导出）</td></tr>
+          <tr><td><span class="src def"><svg class="ico"><use href="#i-info"/></svg>默认值</span></td><td>onSurfaceVariant</td>
+            <td>仅非敏感槽位可有默认值</td></tr>
+          <tr><td><span class="src miss"><svg class="ico"><use href="#i-warn"/></svg>未解析</span></td><td>error</td>
+            <td>恒配「填写」按钮，且不允许保存为必需项</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="frame" style="padding:16px;margin-top:18px">
+      <div style="font-size:14px;font-weight:600;margin-bottom:10px">交互流程：接入一个外部 API</div>
+      <div class="flow">
+        <div class="step"><div class="n">1</div><h4>新建 / 导入</h4>
+          <p>☰ 更多 → 扩展应用 → 新建（或从 <code>mcp.json</code> 导入）。已有裸 key 会被识别并提示提为槽位。</p></div>
+        <span class="arrow"><svg class="ico s18"><use href="#i-chev-r"/></svg></span>
+        <div class="step"><div class="n">2</div><h4>补环境变量</h4>
+          <p>右侧「<code>${VAR}</code> 检测」列出槽位：export 到 shell（推荐）或填进保管库。状态从「缺密钥」翻绿才算完成。</p></div>
+        <span class="arrow"><svg class="ico s18"><use href="#i-chev-r"/></svg></span>
+        <div class="step"><div class="n">3</div><h4>同步工具清单</h4>
+          <p><code>list_tools</code> → 工具表。<b>默认全不启用</b>，勾出这次要用的几个，并逐个设审批等级。</p></div>
+        <span class="arrow"><svg class="ico s18"><use href="#i-chev-r"/></svg></span>
+        <div class="step"><div class="n">4</div><h4>会话里确认</h4>
+          <p>输入栏「扩展 n」胶囊 → 会话级临时开关。模板/向导的工具区出现「扩展应用」分组。</p></div>
+        <span class="arrow"><svg class="ico s18"><use href="#i-chev-r"/></svg></span>
+        <div class="step"><div class="n">5</div><h4>调用与审批</h4>
+          <p>审批弹窗显示解析后的目标，密钥位显示 <code>${VAR}（已注入）</code>；结果回显按值脱敏后才进消息。</p></div>
+        <span class="arrow"><svg class="ico s18"><use href="#i-chev-r"/></svg></span>
+        <div class="step"><div class="n">6</div><h4>自检</h4>
+          <p>「密钥泄漏自检」扫会话/日志/出站请求体，期望恒 0 命中。可导出定义分享（只带 <code>${VAR}</code>）。</p></div>
+      </div>
+    </div>
+
+    <div class="frame" style="padding:16px;margin-top:18px">
+      <div style="font-size:14px;font-weight:600;margin-bottom:8px">安全不变量（实现与验收都必须过）</div>
+      <table class="spec">
+        <thead><tr><th style="width:64px">#</th><th style="width:210px">不变量</th><th>要求 / 自证位置</th></tr></thead>
+        <tbody>
+          <tr><td><b>I1</b></td><td>密钥不进 schema</td>
+            <td>模型可见的工具说明与参数 schema 不含槽位值；server 描述里疑似含 key 时脱敏并挂警告。自证：「查看发给 Agent 的说明」</td></tr>
+          <tr><td><b>I2</b></td><td>密钥不是参数</td>
+            <td><code>api_key/token/secret/password/authorization</code> 类字段从 schema 剔除；模型传了也丢弃并回一句「鉴权由宿主注入」</td></tr>
+          <tr><td><b>I3</b></td><td>结果回显脱敏</td>
+            <td>外部返回文本、错误体、审批弹窗里的 arguments、日志、debugPrint —— 五条路径共用<b>同一个</b>脱敏函数（secret 长度 ≥8 → <code>‹已脱敏:VAR›</code>），不可关闭</td></tr>
+          <tr><td><b>I4</b></td><td>展示与剪贴板</td>
+            <td>恒掩码 + 长度；只有「复制变量名」，没有「复制值」；填写框 <code>obscureText</code></td></tr>
+          <tr><td><b>I5</b></td><td>落盘与传输</td>
+            <td>vault 仅本机（0600）；不进导出 / 不进局域网同步 / 不进会话 XML / 不进日志。导出对话框明说「N 个密钥值不会被导出」</td></tr>
+          <tr><td><b>I6</b></td><td>出网面受限</td>
+            <td>HTTP 封装声明 host allowlist；模型只能填声明的参数位，参数按类型校验并百分号编码（挡 SSRF / 越权改 path）</td></tr>
+          <tr><td><b>I7</b></td><td>「已配置」判定</td>
+            <td>解析成功且去空白非空才算已配置；空串/纯空白按缺失处理，绝不静默留空继续调用</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+</div>
+
+<script>
+  function toggleTheme(){
+    const r=document.documentElement;
+    r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
+  }
+</script>
+</body>
+</html>

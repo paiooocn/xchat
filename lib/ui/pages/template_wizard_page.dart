@@ -545,6 +545,28 @@ class _TemplateWizardPageState extends State<TemplateWizardPage> {
               ),
           ],
         ),
+        if (_extensionToolNames(state).isNotEmpty) ...[
+          const SizedBox(height: 10),
+          const Text('扩展应用工具：'),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final name in _extensionToolNames(state))
+                FilterChip(
+                  label: Text(name),
+                  selected: _tools.contains(name),
+                  onSelected: (selected) => setState(() {
+                    if (selected) {
+                      _tools.add(name);
+                    } else {
+                      _tools.remove(name);
+                    }
+                  }),
+                ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -616,3 +638,8 @@ class _BusyPanel extends StatelessWidget {
     );
   }
 }
+
+/// 扩展应用提供的工具名（不属于内置工具的那部分目录项）。
+List<String> _extensionToolNames(AppState state) => state.agentToolCatalog.keys
+    .where((name) => !BuiltinTools.descriptions.containsKey(name))
+    .toList(growable: false);

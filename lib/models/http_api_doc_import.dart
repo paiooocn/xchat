@@ -1,0 +1,466 @@
+/// **从接入文档创建 HTTP API 封装**（纯逻辑）。
+///
+/// 给 Agent 的接入文档通常是这种人话 + 少量端点的 Markdown/文本，例如：
+///
+/// ```
+/// 你可以通过 HTTP 接口操作「问卷web」…
+/// 应用地址：https://qua.kmmbkj.cn/
+/// API Key：xxxx
+/// 鉴权：所有请求带请求头 X-API-Key: xxxx（也支持 Authorization: Bearer xxxx）
+/// 第一步（必做）：GET https://qua.kmmbkj.cn/admin/agent-ops
+/// - 问卷列表：GET https://qua.kmmbkj.cn/admin/api/questionnaires
+/// - 上传新问卷：POST https://qua.kmmbkj.cn/admin/import
+///   body: {"slug": "<标识>", "content": "<整份 md>"}
+/// ```
+///
+/// 解析出的东西：名称 / slug / 应用地址 / 鉴权 Header 模板（`${VAR}`）/ 槽位 /
+/// 端点（method + URL 模板 + 参数表）。**明文密钥不进定义**：值单独放进
+/// [HttpDocSecret]，由调用侧写进本机保管库（I5）。
+///
+/// 解析是启发式的：认错时用户还能在编辑器里改，**不要**为了「更准」引入依赖或
+/// 联网（文档本身是用户贴进来的）。
+library;
+
+import 'dart:convert';
+
+import '../core/json_utils.dart';
+import 'extension_app.dart';
+import 'mcp_config_import.dart' show sanitizeVarName;
+
+/// 从文档里提出来的明文密钥（值只用于写进保管库）。
+class HttpDocSecret {
+  const HttpDocSecret({required this.varName, required this.where, required this.value});
+
+  final String varName;
+  final String where;
+  final String value;
+
+  String get maskedTail => maskSecret(value);
+}
+
+/// 解析结果（`error` 非空 = 没解析出东西）。
+class HttpApiDocImport {
+  HttpApiDocImport({
+    this.name = '',
+    this.slug = '',
+    this.baseUrl = '',
+    this.guide = '',
+    this.headers = const <String, String>{},
+    this.slots = const <EnvSlot>[],
+    this.tools = const <ExtensionToolState>[],
+    this.secrets = const <HttpDocSecret>[],
+    this.notes = const <String>[],
+    this.error = '',
+  });
+
+  final String name;
+  final String slug;
+  final String baseUrl;
+
+  /// 文档里的「典型流程 / 使用说明」段落（会拼进每个工具的说明发给模型）。
+  final String guide;
+
+  /// 请求头模板（`X-API-Key: ${QUA_API_KEY}`）。
+  final Map<String, String> headers;
+  final List<EnvSlot> slots;
+  final List<ExtensionToolState> tools;
+  final List<HttpDocSecret> secrets;
+
+  /// 解析时的提醒（没识别到 API Key / 没识别到端点等）。
+  final List<String> notes;
+  final String error;
+
+  bool get ok => error.isEmpty;
+
+  /// 变成扩展定义草稿（工具默认**不启用**，与 P4 / 同步清单一致）。
+  ExtensionApp toApp() => ExtensionApp(
+        id: '',
+        slug: slug,
+        name: name.isEmpty ? 'HTTP 接口' : name,
+        guide: guide,
+        kind: ExtensionKind.httpApi,
+        url: baseUrl,
+        headers: headers,
+        slots: slots,
+        tools: tools,
+      );
+}
+
+final RegExp _endpointRe = RegExp(
+  r'\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s+((?:https?://|/)[^\s，。、；;）)"]+)',
+  caseSensitive: false,
+);
+final RegExp _placeholderRe = RegExp(r'\{([A-Za-z_][A-Za-z0-9_]*)\}');
+final RegExp _apiKeyRe = RegExp(
+  r'(?:API\s*Key|api[_-]?key|API密钥|密钥|Token)\s*[：:]\s*([A-Za-z0-9_\-\.]{8,})',
+  caseSensitive: false,
+);
+final RegExp _xApiKeyRe = RegExp(
+  r'X-API-Key\s*[：:]\s*([A-Za-z0-9_\-\.]{8,})',
+  caseSensitive: false,
+);
+final RegExp _bearerRe = RegExp(
+  r'Bearer\s+([A-Za-z0-9_\-\.]{8,})',
+  caseSensitive: false,
+);
+final RegExp _urlRe = RegExp(r'''https?://[^\s，。、；;）)」"'<>]+''');
+final RegExp _baseUrlLineRe = RegExp(
+  r'''(?:应用地址|服务地址|接口地址|基础地址|根地址|Base\s*URL|baseUrl|Host)\s*[：:]\s*(https?://[^\s，。、；;）)」"'<>]+)''',
+  caseSensitive: false,
+);
+final RegExp _bodyLineRe = RegExp(r'^body\s*[：:]\s*(.+)$', caseSensitive: false);
+
+/// 解析一份给 Agent 的 HTTP 接入文档。
+HttpApiDocImport parseHttpApiDoc(String text) {
+  final raw = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  if (raw.trim().isEmpty) {
+    return HttpApiDocImport(error: '没有内容：请粘贴接口接入文档');
+  }
+  final notes = <String>[];
+  final guide = _extractGuide(raw);
+
+  // 1) 应用地址
+  final baseMatch = _baseUrlLineRe.firstMatch(raw);
+  String baseUrl = _trimUrl(baseMatch?.group(1) ?? '');
+  if (baseUrl.isEmpty) {
+    final any = _urlRe.firstMatch(raw);
+    if (any != null) {
+      baseUrl = _originOf(_trimUrl(any.group(0)!));
+    }
+  }
+  final baseOrigin = _originOf(baseUrl);
+  final hostLabel = baseOrigin.isEmpty
+      ? ''
+      : _firstHostLabel(baseOrigin);
+
+  // 2) 明文密钥 + 鉴权 Header（值 → ${VAR}，绝不进定义）
+  final apiKey = _extractApiKey(raw);
+  final secrets = <HttpDocSecret>[];
+  final slots = <EnvSlot>[];
+  final headers = <String, String>{};
+  var keyVar = '';
+  if (apiKey != null) {
+    keyVar = _varNameFor(hostLabel, 'API_KEY');
+    slots.add(EnvSlot(
+      name: keyVar,
+      label: 'API Key（来自接入文档）',
+      help: '值已存入本机保管库；想不落盘请改用系统环境变量',
+    ));
+    secrets.add(HttpDocSecret(varName: keyVar, where: '接入文档 API Key', value: apiKey));
+    final lower = raw.toLowerCase();
+    if (lower.contains('x-api-key')) {
+      headers['X-API-Key'] = '\${$keyVar}';
+    } else if (lower.contains('authorization') && lower.contains('bearer')) {
+      headers['Authorization'] = 'Bearer \${$keyVar}';
+    } else if (lower.contains('api_key=') || lower.contains('apikey=')) {
+      // 只文档里提了查询参数鉴权：不自动往 URL 上挂（会落进每个接口），提醒一下。
+      notes.add('文档用查询参数传 Key：建议在 Header 里加 X-API-Key: \${$keyVar}（查询串留给用户自己写）');
+    } else {
+      headers['X-API-Key'] = '\${$keyVar}';
+    }
+  } else {
+    notes.add('没有识别到 API Key：需要手动在「请求头」里写鉴权（如 Authorization: Bearer \${KEY}）');
+  }
+
+  // 3) 名称 / slug
+  final nameMatch = RegExp(r'「([^」\n]{1,24})」').firstMatch(raw);
+  var name = nameMatch?.group(1)?.trim() ?? '';
+  if (name.isEmpty) name = hostLabel.isEmpty ? 'HTTP 接口' : hostLabel;
+  var slug = _slugFor(name, hostLabel);
+
+  // 4) 端点
+  final tools = <ExtensionToolState>[];
+  final usedNames = <String>{};
+  final seenEndpoints = <String>{};
+  final lines = raw.split('\n');
+  final keyToken = apiKey ?? '';
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    for (final match in _endpointRe.allMatches(line)) {
+      final method = match.group(1)!.toUpperCase();
+      var url = _trimUrl(match.group(2)!);
+      if (url.isEmpty) continue;
+      // 文档里把明文 key 写进了 URL ⇒ 换成 ${VAR}（I5）
+      if (keyVar.isNotEmpty && keyToken.isNotEmpty && url.contains(keyToken)) {
+        url = url.replaceAll(keyToken, '\${$keyVar}');
+      }
+
+      // 说明 = 方法前面的中文标签（剥掉列表符 / 「第一步」）
+      var description = _cleanLabel(line.substring(0, match.start));
+
+      // 往后看几行：body 示例 / 兜底说明
+      String? bodyRaw;
+      String? lookahead;
+      for (var j = i + 1; j < lines.length && j <= i + 6; j++) {
+        final next = lines[j];
+        if (_endpointRe.hasMatch(next)) break;
+        final trimmed = next.trim();
+        if (trimmed.isEmpty) {
+          if (bodyRaw != null) break;
+          continue;
+        }
+        final bodyMatch = _bodyLineRe.firstMatch(trimmed);
+        if (bodyMatch != null) {
+          bodyRaw = bodyMatch.group(1)!.trim();
+          continue;
+        }
+        lookahead ??= trimmed;
+      }
+      if (description.isEmpty && lookahead != null) {
+        description = _truncate(_cleanLabel(lookahead), 120);
+      }
+      if (description.isEmpty) description = '$method $url';
+
+      // URL 模板：同源改写为相对路径，异源保留绝对地址（allowlist 会把两者都收进去）
+      final template = _urlTemplate(url, baseOrigin);
+      if (template.isEmpty) continue;
+      final dedupeKey = '$method $template';
+      if (!seenEndpoints.add(dedupeKey)) continue;
+
+      final params = <HttpParamSpec>[];
+      final paramNames = <String>{};
+      void addParam(HttpParamSpec param) {
+        if (paramNames.add(param.name)) params.add(param);
+      }
+
+      // 模板里的 {占位}：path / query 分开归位
+      final qIndex = template.indexOf('?');
+      final pathPart = qIndex < 0 ? template : template.substring(0, qIndex);
+      final queryPart = qIndex < 0 ? '' : template.substring(qIndex + 1);
+      for (final m in _placeholderRe.allMatches(pathPart)) {
+        addParam(HttpParamSpec(name: m.group(1)!, location: kHttpParamPath));
+      }
+      for (final m in _placeholderRe.allMatches(queryPart)) {
+        addParam(HttpParamSpec(name: m.group(1)!, location: kHttpParamQuery));
+      }
+
+      // body 示例（仅非 GET/HEAD）
+      if (method != 'GET' && method != 'HEAD' && bodyRaw != null) {
+        for (final param in _bodyParamsFromExample(bodyRaw)) {
+          addParam(param);
+        }
+      }
+
+      final toolName = _toolNameFrom(method, template, usedNames);
+      tools.add(ExtensionToolState(
+        name: toolName,
+        description: description,
+        // P4：导入的工具默认不启用，由用户在工具表里勾。
+        enabled: false,
+        httpMethod: method,
+        urlTemplate: template,
+        params: params,
+      ));
+    }
+  }
+  if (tools.isEmpty) {
+    return HttpApiDocImport(
+      error: '没有识别到接口：文档里需要形如「GET https://host/path」或「GET /path」的端点',
+    );
+  }
+  if (baseUrl.isEmpty) {
+    notes.add('没有识别到应用地址：接口用了绝对 URL（allowlist 已从 URL 模板带出）');
+  }
+
+  return HttpApiDocImport(
+    name: name,
+    slug: slug,
+    baseUrl: baseUrl,
+    guide: guide,
+    headers: headers,
+    slots: slots,
+    tools: tools,
+    secrets: secrets,
+    notes: notes,
+  );
+}
+
+// ---------------------------------------------------------------- 内部
+
+/// 抽「典型流程 / 使用说明」段落（到空行或下一个 `注意：`/`说明：` 之类的段落为止）。
+String _extractGuide(String raw) {
+  final lines = raw.split('\n');
+  final headingRe = RegExp(r'^(典型流程|使用流程|操作流程|接入流程|调用流程|推荐流程|使用说明)\s*[:：]?');
+  final stopRe = RegExp(r'^(注意|说明|常用接口|接口列表|API\s*Key|鉴权|应用地址|服务地址)\s*[:：]', caseSensitive: false);
+  final out = <String>[];
+  for (var i = 0; i < lines.length; i++) {
+    final trimmed = lines[i].trim();
+    if (!headingRe.hasMatch(trimmed)) continue;
+    out.add(trimmed);
+    for (var j = i + 1; j < lines.length; j++) {
+      final next = lines[j].trim();
+      if (next.isEmpty) break;
+      if (stopRe.hasMatch(next)) break;
+      out.add(next);
+    }
+    break;
+  }
+  if (out.isEmpty) return '';
+  final text = out.join('\n').trim();
+  return text.length > 500 ? '${text.substring(0, 500)}…' : text;
+}
+
+String? _extractApiKey(String raw) {
+  for (final re in <RegExp>[_xApiKeyRe, _apiKeyRe, _bearerRe]) {
+    final match = re.firstMatch(raw);
+    if (match != null) {
+      final value = match.group(1)!.trim();
+      if (value.isNotEmpty) return value;
+    }
+  }
+  // 查询参数里的 api_key=xxx
+  final query = RegExp(r'[?&]api_key=([A-Za-z0-9_\-\.]{8,})', caseSensitive: false)
+      .firstMatch(raw);
+  return query?.group(1);
+}
+
+/// `https://host/path → https://host`；不合法时返回空串。
+String _originOf(String url) {
+  final match = RegExp(r'^(https?://[^/?#]+)', caseSensitive: false).firstMatch(url.trim());
+  return match?.group(0) ?? '';
+}
+
+String _firstHostLabel(String origin) {
+  final host = Uri.tryParse(origin)?.host ?? '';
+  if (host.isEmpty) return '';
+  final labels = host.toLowerCase().split('.').where((label) => label.isNotEmpty).toList();
+  if (labels.isEmpty) return '';
+  const generic = <String>{
+    'api', 'www', 'mcp', 'open', 'app', 'rest', 'v1', 'v2', 'v3', 'gateway', 'gw',
+  };
+  for (final label in labels) {
+    if (!generic.contains(label)) return label;
+  }
+  return labels.first;
+}
+
+String _trimUrl(String url) {
+  var out = url.trim();
+  // 去掉行尾标点 / 括号 / 引号
+  out = out.replaceAll(RegExp(r'''[。，,.;；:：!！?？)）】\]】」"'<>]+$'''), '');
+  return out;
+}
+
+String _cleanLabel(String raw) {
+  var text = raw.trim();
+  text = text.replaceFirst(RegExp(r'^[-*•·\d]+[.、)]?\s*'), '');
+  text = text.replaceFirst(
+    RegExp(r'^第[一二三四五六七八九十百]+步\s*(?:[（(][^）)]*[）)])?\s*[:：]?\s*'),
+    '',
+  );
+  text = text.replaceFirst(RegExp(r'^[【\[][^】\]]+[】\]]\s*'), '');
+  text = text.replaceFirst(RegExp(r'[:：]\s*$'), '');
+  return text.trim();
+}
+
+String _truncate(String text, int max) =>
+    text.length <= max ? text : '${text.substring(0, max)}…';
+
+String _slugFor(String name, String hostLabel) {
+  final fromName = sanitizeExtensionSlug(name);
+  const generic = <String>{'web', 'api', 'http', 'https', 'app', 'bot', 'ai', 'com', 'cn'};
+  if (fromName.isNotEmpty && !generic.contains(fromName)) return fromName;
+  final fromHost = sanitizeExtensionSlug(hostLabel);
+  if (fromHost.isNotEmpty) return fromHost;
+  return fromName.isEmpty ? 'http' : fromName;
+}
+
+String _varNameFor(String hostLabel, String suffix) {
+  final prefix = sanitizeVarName(hostLabel.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_'));
+  if (prefix.isEmpty) return suffix;
+  return '${prefix}_$suffix';
+}
+
+String _urlTemplate(String url, String baseOrigin) {
+  if (url.startsWith('http://') || url.startsWith('https://')) {
+    final origin = _originOf(url);
+    if (origin.isEmpty) return '';
+    if (baseOrigin.isNotEmpty && origin.toLowerCase() == baseOrigin.toLowerCase()) {
+      final rest = url.substring(origin.length);
+      if (rest.isEmpty) return '/';
+      return rest.startsWith('/') ? rest : '/$rest';
+    }
+    return url;
+  }
+  return url.startsWith('/') ? url : '/$url';
+}
+
+String _toolNameFrom(String method, String template, Set<String> used) {
+  final pathOnly = template.split('?').first;
+  final segments = pathOnly
+      .split('/')
+      .map((segment) => segment
+          .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
+          .replaceAll(RegExp(r'_+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), ''))
+      .where((segment) => segment.isNotEmpty)
+      .map((segment) => segment.toLowerCase())
+      .toList();
+  var base = segments.isEmpty ? method.toLowerCase() : segments.join('_');
+  if (base.length > 48) base = base.substring(base.length - 48);
+  var candidate = base;
+  var n = 2;
+  while (!used.add(candidate)) {
+    candidate = '${base}_$n';
+    n++;
+  }
+  return candidate;
+}
+
+/// 从 `body: {...}` 的示例 JSON 里提取参数（类型按示例值推断）。
+List<HttpParamSpec> _bodyParamsFromExample(String raw) {
+  final text = raw.trim();
+  if (!text.startsWith('{')) return const <HttpParamSpec>[];
+  final params = <HttpParamSpec>[];
+  Map<String, Object?>? example;
+  try {
+    final decoded = jsonDecode(text);
+    if (decoded is Map) example = asMap(decoded);
+  } catch (_) {
+    // 例子里可能带注释 / 省略号：退回只扫 key
+  }
+  if (example != null) {
+    example.forEach((key, value) {
+      final name = key.trim();
+      if (name.isEmpty) return;
+      params.add(HttpParamSpec(
+        name: name,
+        location: kHttpParamBody,
+        type: _typeOfExample(value),
+        required: true,
+        description: _descOfExample(value),
+      ));
+    });
+    return params;
+  }
+  final keys = <String>[];
+  for (final match in RegExp(r'"([A-Za-z_][A-Za-z0-9_]*)"\s*:').allMatches(text)) {
+    final name = match.group(1)!;
+    if (!keys.contains(name)) keys.add(name);
+  }
+  for (final name in keys) {
+    params.add(HttpParamSpec(name: name, location: kHttpParamBody));
+  }
+  return params;
+}
+
+String _typeOfExample(Object? value) {
+  if (value is bool) return 'boolean';
+  if (value is int) return 'integer';
+  if (value is double) return 'number';
+  return 'string';
+}
+
+String _descOfExample(Object? value) {
+  if (value is! String) return '';
+  final text = value.trim();
+  final placeholder = RegExp(r'^<(.+)>$').firstMatch(text);
+  if (placeholder != null) return placeholder.group(1)!.trim();
+  // 没有尖括号但明显是说明文字（含中文且不像值）时也当说明。
+  if (text.isNotEmpty &&
+      RegExp(r'[\u4e00-\u9fff]').hasMatch(text) &&
+      text.length <= 60) {
+    return text;
+  }
+  return '';
+}

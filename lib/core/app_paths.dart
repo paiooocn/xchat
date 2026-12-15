@@ -164,6 +164,17 @@ class AppPaths {
   /// 用户维护的 AI 专长库（内置库的覆盖/新增/删除；见 ExpertiseRepository）。
   String get expertiseFile => p.join(root, 'expertises.json');
 
+  /// 扩展应用（外部 API / MCP）：定义、保管库、日志。
+  ///
+  /// `vault.json` 里是密钥真值 —— **不参与导出与同步**，桌面端尽力 chmod 600。
+  String get extensionsDir => p.join(root, 'extensions');
+
+  /// 扩展定义（只有 `${VAR}` 引用，不含任何值）。
+  String get extensionAppsFile => p.join(extensionsDir, 'apps.json');
+
+  /// 具名变量保管库（等价于一份只在本地生效的 `.env`）。
+  String get extensionVaultFile => p.join(extensionsDir, 'vault.json');
+
   /// Cached models.dev provider/model catalog snapshot.
   String get modelsDevFile => p.join(root, 'models_dev.json');
 
@@ -204,6 +215,7 @@ class AppPaths {
       sandboxesDir,
       projectsDir,
       notesDir,
+      extensionsDir,
     ]) {
       final d = Directory(dir);
       if (!await d.exists()) {

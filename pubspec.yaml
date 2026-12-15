@@ -1,7 +1,7 @@
 name: xchat
 description: "XChat - cross-platform LLM agent GUI (ReAct + XML sessions)."
 publish_to: 'none'
-version: 0.10.0+1
+version: 0.10.1+1
 license: MIT
 
 environment:
@@ -79,6 +79,9 @@ dependencies:
   markdown: ^7.3.1
   # KaTeX-compatible TeX layout engine for $…$ / $$…$$ formulas.
   flutter_math_fork: ^0.7.4
+  # 扩展应用（外部 API / MCP）：MCP 客户端 SDK（E1 用它的 stdio 传输，
+  # 远程 HTTP/SSE 也走同一个包）。协议细节只经由 lib/agent/mcp/mcp_client.dart 使用。
+  mcp_dart: ^2.4.5
 
 dev_dependencies:
   flutter_test:

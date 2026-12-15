@@ -247,7 +247,11 @@ class AppConfig {
       shellLevel2Commands.any((e) => e.trim().isNotEmpty) &&
       shellDeniedCommands.any((e) => e.trim().isNotEmpty);
 
-  int toolApprovalLevel(String tool) => toolApprovals[tool] ?? 0;
+  /// 工具的审批等级（0..3）。
+  ///
+  /// [fallback] 是「用户没显式设过」时的默认值 —— 内置工具是 0（从不审批），
+  /// 扩展应用工具按 P3 默认 **2**（普通/自动都要确认），由 `ExtensionHub` 传入。
+  int toolApprovalLevel(String tool, {int fallback = 0}) => toolApprovals[tool] ?? fallback;
 
   /// 本轮**实际生效**的 shell 基础等级（未登记命令用）。
   ///

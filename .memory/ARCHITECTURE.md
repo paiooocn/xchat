@@ -279,3 +279,37 @@ UI 发消息
    舞台再加硬崩探针 `kMediaWebViewProbeKey`（键 `files_media_webview_probe`）兜底：
    残留位 ⇒ 只给提示卡 +「重试内置播放」，见 GOTCHAS §39；
    新增类型去分类表加，别在 widget 里加分支。
+
+34. **扩展应用（外部 API / MCP）：密钥只有一个住处 —— 宿主侧**。定义存
+   `<root>/extensions/apps.json`（**只有 `${VAR}` 引用，任何值都不许写进这个文件**），值来自
+   `Platform.environment` 或 `<root>/extensions/vault.json`（0600、不导出、不参与局域网同步）；
+   解析顺序 env → 保管库 → 槽位默认值，唯一出处 `resolveSlots`。四条硬规则不许绕过：
+   ① 解析不到**必需**槽位 ⇒ 该扩展的工具**不注入会话**，真调用时抛 `ExtensionVarMissing` 硬失败
+   （绝不替换成空串继续打外部服务）；② 模型可见 schema 里的鉴权字段（`api_key/token/secret/…`，
+   判据 `isSecretLikeField`）用 `stripSecretFields` 剔除，模型塞进 arguments 也 `dropSecretArguments`
+   丢弃；③ server 回来的文本、错误、stderr、审批弹窗参数**必须**过 `redactSecrets` 再进消息/日志；
+   ④ 注册走**同一个** `ToolRegistry`（`ExtensionHub.buildTools` → `AgentEngine` 的 `extBundle`），
+   审批等级仍是 `config.toolApprovals` + `toolApprovalLevel(name, fallback:)`（扩展默认 2 级），
+   会话裁剪仍只看 `session.tools`（不变量 10 不破：扩展工具名就是写进 `<tools>` 的普通名字）。
+   **注入点只有一处**：`AppState.controllerFor` 必须 `controller.extensions = extensionHub`，
+   否则 `AgentEngine.extensions` 为 null、扩展工具根本不进 registry（有端到端用例
+   `test/session_extension_wiring_test.dart` 守着）。
+   工具名 `<slug>__<tool>` 由 `extensionToolModelName` 唯一清洗，**必须稳定**（历史 XML 存的就是它，
+   换算法 = 老会话工具记录断链）；server 不再上报的工具只标 `gone` 不删。
+   **三种类型均已接通**（E2/E3）：MCP · stdio（需 spawn 子进程 ⇒ 移动端标「本机不可用」）、
+   MCP · 远程（`openRemoteSession`：Streamable HTTP 失败回落 legacy SSE，Header 同样支持 `${VAR}`）、
+   HTTP API 封装（不走连接：每次调用一次 HTTP 请求，工具字段 `httpMethod/urlTemplate/params/bodyTemplate`
+   与 `ExtensionApp.url/headers` 在 apps.json 里）。协议由 **`mcp_dart`**（`^2.4.5`）承担，
+   `lib/agent/mcp/mcp_client.dart` 只把 SDK 收窄成 `McpSession` 门面（测试注入点是
+   `ExtensionHub.sessionFactory`）—— 别在门面之外再引 SDK 类型。HTTP 封装的纯逻辑在
+   `lib/models/extension_http.dart`：参数表生成 schema、`{param}` 占位替换（path/query 都百分号编码）、
+   类型/枚举/必填校验、**host allowlist**（`httpHostAllowlist` 来自 `url` + 绝对 URL 模板，I6）与
+   body 模板合并；模型只能填已声明参数位，改不了主机与路径结构。MCP 的 image 结果进
+   `ExtensionToolBundle` 的 image outbox（`takeImages`），由 `AgentEngine._attachToolImage`
+   挂成工具消息附件（不再把 base64 塞进文本）。**会话级临时停用**（`ExtensionHub.setSessionToolDisabled`）
+   只在进程内存里（不写全局配置、不写会话 XML），`buildTools(sessionId:)` 过滤。
+   另外两个出口：①「从给 Agent 的接入文档创建 HTTP API 封装」的解析在
+   `lib/models/http_api_doc_import.dart`（`parseHttpApiDoc`，纯逻辑：名称/地址/鉴权 Header/
+   端点/`{param}` 参数/`body:` 示例 JSON 参数，明文 Key 只进 `HttpDocSecret`→保管库，
+   工具默认不启用）；②HTTP 封装的**非文本响应**（xlsx/png/pdf…）不硬解，存进
+   `<sandbox>/downloads/` 回相对路径（判据用精确/后缀匹配，别 `contains('xml')`）。

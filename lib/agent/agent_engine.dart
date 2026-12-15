@@ -23,6 +23,7 @@ import '../models/session_params.dart';
 import '../models/shell_policy.dart';
 import '../models/token_usage.dart';
 import 'agent_events.dart';
+import 'mcp/extension_hub.dart';
 import 'tools/builtin_tools.dart';
 import 'tools/file_ops.dart';
 import 'tools/image_attach.dart';
@@ -39,6 +40,7 @@ class AgentEngine {
     this.onApproval,
     this.taskId,
     this.shellBaseLevelOverride,
+    this.extensions,
   });
 
   final Session session;
@@ -56,6 +58,10 @@ class AgentEngine {
   /// `AppConfig.shellBaseLevelFor(本轮用户消息)` 算好后传进来（清理/删除类任务
   /// 在 2 级时临时提到 3 级）；`null` = 直接用配置值。**不要**写回配置。
   final int? shellBaseLevelOverride;
+
+  /// 扩展应用（外部 API / MCP）运行时；`null` = 本会话没有扩展能力。
+  /// 只有「已启用 + 类型已接通 + 槽位齐全」的扩展工具会被注册。
+  final ExtensionHub? extensions;
 
   /// Optional user-consent hook. Returns `true` to run the tool, `false` to
   /// deny it. Invoked for tools whose approval level demands it under the
@@ -138,6 +144,18 @@ class AgentEngine {
     // 结果上限——不在这里单独放开，读 20K 以上的文件就会被 registry 这层再
     // 截一刀（这正是大文件读不全的根因）。
     registry.resultCharacterLimits['read_file'] = kReadFileMaxResultChars;
+
+    // 扩展应用：会话勾选过的扩展工具并进同一个 registry，于是审批、
+    // 截断、错误回传、消息落盘全部复用既有链路（不另开一条通道）。
+    final extBundle = extensions?.buildTools(
+          sessionTools: enabledTools,
+          sandbox: session.sandbox,
+          sessionId: session.id,
+        ) ??
+        ExtensionToolBundle();
+    if (!extBundle.isEmpty) {
+      registry.registerAll(extBundle.tools);
+    }
 
     final turnStartedAt = DateTime.now();
     // shell「未登记命令」的基础等级：默认取配置（2 级，可设 3 级）；清理/删除
@@ -238,8 +256,12 @@ class AgentEngine {
         for (final call in calls) {
           token.throwIfCancelled();
           // 未登记命令（未命中任何名单）按 [shellBaseLevel] 处理。
-          final baseLevel =
-              call.name == 'shell' ? shellBaseLevel : config.toolApprovalLevel(call.name);
+          final baseLevel = call.name == 'shell'
+              ? shellBaseLevel
+              : config.toolApprovalLevel(
+                  call.name,
+                  fallback: extBundle.approvalDefaults[call.name] ?? 0,
+                );
           var level = baseLevel;
           var forcedDeny = false;
           String? approvalNote;
@@ -274,6 +296,8 @@ class AgentEngine {
             }
           }
           var denied = forcedDeny;
+          // 扩展工具的审批说明（说明密钥不在参数里）。
+          approvalNote ??= extBundle.approvalNotes[call.name];
           String? denyReason;
           if (!forcedDeny && requiresApproval(level, session.mode)) {
             if (onApproval == null) {
@@ -306,7 +330,17 @@ class AgentEngine {
           // off this tool message, so the outbound adapter can send it as an
           // image part next turn.
           final toolId = _shortId();
-          final attached = await _attachToolImage(toolId, call);
+          // 扩展（MCP）返回的图片（E3 图像通道）：先取走再连同路径图片一起存。
+          final extImages = <MessageAttachment>[
+            for (final image in extBundle.takeImages())
+              MessageAttachment(
+                kind: AttachmentKind.image,
+                mimeType: image.mimeType.isEmpty ? 'image/png' : image.mimeType,
+                name: '扩展图片',
+                data: image.base64Data,
+              ),
+          ];
+          final attached = await _attachToolImage(toolId, call, extra: extImages);
           // 部分图片没附加成功时，把原因**追加**在正文后面（不能替换正文，
           // 否则整批的文字结果会一起消失）。
           final toolContent = attached.error != null
@@ -527,10 +561,11 @@ class AgentEngine {
   /// cannot swallow the whole batch's text result.
   Future<ToolImageAttachment> _attachToolImage(
     String messageId,
-    ToolCallData call,
-  ) async {
+    ToolCallData call, {
+    List<MessageAttachment> extra = const <MessageAttachment>[],
+  }) async {
     final raws = toolImagePaths(call.name, call.arguments);
-    if (raws.isEmpty) {
+    if (raws.isEmpty && extra.isEmpty) {
       return const ToolImageAttachment(<MessageAttachment>[], null);
     }
     final guard = PathGuard(session.sandbox);
@@ -548,6 +583,9 @@ class AgentEngine {
       }
       picked.add(result.attachment!);
     }
+    // 扩展返回的内联图片（base64 data）—— 和路径图片走同一次 _storeAttachments，
+    // 保证编号不撞名、体积上限与落盘位置一致。
+    picked.addAll(extra);
     if (picked.isEmpty) {
       return ToolImageAttachment(const <MessageAttachment>[], failures.join('\n'));
     }
