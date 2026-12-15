@@ -65,6 +65,26 @@ void main() {
       expect(csv.sizeBytes, 1);
     });
 
+    test('includeCode: false 跳过「代码」类文件并计数', () async {
+      write('main.dart');
+      write('scripts/run.py');
+      final scan = await repo.scan(tmp.path, includeCode: false);
+      expect(names(scan), <String>[
+        'chart.png',
+        'notes.txt',
+        'reports/deep/deck.pptx',
+        'reports/deep/deeper/sales.csv',
+        'reports/report.md',
+      ]);
+      expect(scan.skippedCodeCount, 2);
+      expect(names(scan).any((n) => n.endsWith('.dart')), isFalse);
+
+      final all = await repo.scan(tmp.path);
+      expect(all.skippedCodeCount, 0);
+      expect(names(all), contains('main.dart'));
+      expect(names(all), contains('scripts/run.py'));
+    });
+
     test('maxDepth 限制下潜层数', () async {
       final flat = await repo.scan(tmp.path, maxDepth: 0);
       expect(names(flat), <String>['chart.png', 'notes.txt']);

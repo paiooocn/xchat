@@ -175,6 +175,7 @@ class ProjectIndexEntry {
     this.archivedAt,
     this.systemPrompt = '',
     this.memoryEnabled,
+    this.showCodeFiles = false,
     List<String>? tags,
   }) : tags = tags ?? <String>[];
 
@@ -197,6 +198,10 @@ class ProjectIndexEntry {
   /// `null` = the project predates the flag (never set) — see `Project`.
   bool? memoryEnabled;
 
+  /// 资源查看器是否列出「代码」类文件（缺省 false = 不看，与老索引一致，
+  /// 所以新增时不必抬 `CatalogIndex.version`）。
+  bool showCodeFiles;
+
   /// 项目标签（侧栏 badge / 标签筛选）。
   List<String> tags;
 
@@ -214,6 +219,7 @@ class ProjectIndexEntry {
         archivedAt: project.archivedAt,
         systemPrompt: project.systemPrompt,
         memoryEnabled: project.memoryEnabled,
+        showCodeFiles: project.showCodeFiles,
         tags: List<String>.of(project.tags),
       );
 
@@ -233,6 +239,7 @@ class ProjectIndexEntry {
       memoryEnabled: json.containsKey('memory_enabled')
           ? asBool(json['memory_enabled'], fallback: false)
           : null,
+      showCodeFiles: asBool(json['show_code_files'], fallback: false),
       tags: asStringList(json['tags']),
     );
   }
@@ -248,6 +255,7 @@ class ProjectIndexEntry {
         'model': model,
         'system_prompt': systemPrompt,
         if (memoryEnabled != null) 'memory_enabled': memoryEnabled,
+        if (showCodeFiles) 'show_code_files': true,
         if (archivedAt != null) 'archived_at': archivedAt!.toUtc().toIso8601String(),
         if (tags.isNotEmpty) 'tags': tags,
       };
@@ -264,6 +272,7 @@ class ProjectIndexEntry {
         archivedAt: archivedAt,
         systemPrompt: systemPrompt,
         memoryEnabled: memoryEnabled,
+        showCodeFiles: showCodeFiles,
         tags: List<String>.of(tags),
       );
 }

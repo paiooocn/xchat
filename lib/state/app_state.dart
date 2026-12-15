@@ -1321,6 +1321,7 @@ class AppState extends ChangeNotifier {
     String? model,
     String systemPrompt = '',
     bool memoryEnabled = true,
+    bool showCodeFiles = false,
   }) async {
     final id = newId();
     final now = DateTime.now();
@@ -1337,6 +1338,7 @@ class AppState extends ChangeNotifier {
       model: model ?? '',
       systemPrompt: systemPrompt.trim(),
       memoryEnabled: memoryEnabled,
+      showCodeFiles: showCodeFiles,
     );
     await projectRepository.write(project);
     // A project with a memory index starts with the skeleton in place; the

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +27,7 @@ Future<AppState> buildState({
   Map<String, String> contents = const <String, String>{},
   List<String> extra = const <String>[],
   bool createSandbox = true,
+  bool showCodeFiles = false,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final tmp = Directory.systemTemp.createTempSync('xchat_files');
@@ -40,7 +42,7 @@ Future<AppState> buildState({
     indexRepository: index,
   );
   await state.load();
-  final project = await state.createProject(name: 'P1');
+  final project = await state.createProject(name: 'P1', showCodeFiles: showCodeFiles);
   final session = await state.createSession(projectId: project.id);
   if (createSandbox) {
     final sandbox = Directory(session.sandbox)..createSync(recursive: true);
@@ -124,9 +126,10 @@ void main() {
     expect(pill, findsOneWidget);
     expect(find.text('资源'), findsOneWidget);
     // 计数来自后台扫描的缓存（不是 build 里扫盘）。
-    await pumpUntilFound(tester, find.text('4'));
+    // 「代码」类文件默认不看（项目配置），所以 4 个文件里只算 3 个。
+    await pumpUntilFound(tester, find.text('3'));
     expect(
-      find.descendant(of: pill, matching: find.text('4')),
+      find.descendant(of: pill, matching: find.text('3')),
       findsOneWidget,
     );
   });
@@ -191,10 +194,10 @@ void main() {
     await tester.tap(find.byKey(const Key('chat-files-toggle')));
     await pumpUntilFound(tester, find.byKey(const Key('files-card-shot.png')));
 
-    // 全部 = 4 项。
+    // 全部 = 3 项（plot.py 属于「代码」，默认不看）。
     final allRow = find.byKey(const Key('files-nav-all'));
-    expect(find.descendant(of: allRow, matching: find.text('4')), findsOneWidget);
-    expect(cardCount(tester), 4);
+    expect(find.descendant(of: allRow, matching: find.text('3')), findsOneWidget);
+    expect(cardCount(tester), 3);
 
     await tester.tap(find.byKey(const Key('files-nav-image')));
     await tester.pump();
@@ -212,7 +215,7 @@ void main() {
     // 再点同一个类型 = 回到全部。
     await tester.tap(imageRow);
     await tester.pump();
-    expect(cardCount(tester), 4);
+    expect(cardCount(tester), 3);
   });
 
   testWidgets('网格 ⇄ 列表切换', (tester) async {
@@ -347,6 +350,176 @@ void main() {
     expect(find.byKey(const Key('files-type-chips')), findsOneWidget);
   });
 
+  testWidgets('类别 chips 放不下时：滚轮横向滚、拖动也能滚', (tester) async {
+    late AppState state;
+    await tester.runAsync(
+      () async => state = await buildState(
+        extra: const <String>[
+          'video.mp4',
+          'voice.mp3',
+          'sales.csv',
+          'deck.pptx',
+        ],
+      ),
+    );
+    final session = state.sessions.first;
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: state,
+        child: MaterialApp(
+          theme: testTheme(),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                // 边栏宽度量级（< kFilesNavMinWidth ⇒ 顶部 chips 行）。
+                width: 340,
+                height: 600,
+                child: SessionFilesView(
+                  sandbox: session.sandbox,
+                  onBack: () {},
+                  onStage: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await pumpUntilFound(tester, find.byKey(const Key('files-card-shot.png')));
+
+    final scrollable = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byKey(const Key('files-type-chips-list')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(scrollable.position.maxScrollExtent, greaterThan(0),
+        reason: '类别 badge 应当溢出可滚');
+    expect(scrollable.position.pixels, 0);
+
+    // 鼠标滚轮（纵向滚轮 → 横向滚动）。
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    pointer.hover(tester.getCenter(find.byKey(const Key('files-type-chips'))));
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 120)));
+    await tester.pump();
+    final afterWheel = scrollable.position.pixels;
+    expect(afterWheel, greaterThan(0), reason: '滚轮应横向滚动类别 chips');
+
+    // 拖动（触屏 / 鼠标拖）从最左往后滚。
+    scrollable.position.jumpTo(0);
+    await tester.pump();
+    await tester.drag(
+      find.byKey(const Key('files-type-chips')),
+      const Offset(-100, 0),
+    );
+    await tester.pump();
+    expect(scrollable.position.pixels, greaterThan(0),
+        reason: '拖动应横向滚动类别 chips');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('默认不看「代码」类文件（无代码导航项）', (tester) async {
+    tester.view.physicalSize = const Size(1700, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late AppState state;
+    await tester.runAsync(() async => state = await buildState());
+    await pumpHome(tester, state);
+    await openChat(tester);
+    await tester.tap(find.byKey(const Key('chat-files-toggle')));
+    await pumpUntilFound(tester, find.byKey(const Key('files-card-report.md')));
+
+    expect(find.byKey(const Key('files-card-plot.py')), findsNothing);
+    expect(find.byKey(const Key('files-nav-code')), findsNothing);
+    expect(cardCount(tester), 3);
+  });
+
+  testWidgets('项目配置打开「显示代码文件」后列出代码', (tester) async {
+    tester.view.physicalSize = const Size(1700, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late AppState state;
+    await tester.runAsync(
+      () async => state = await buildState(showCodeFiles: true),
+    );
+    await pumpHome(tester, state);
+    await openChat(tester);
+    await tester.tap(find.byKey(const Key('chat-files-toggle')));
+    await pumpUntilFound(tester, find.byKey(const Key('files-card-report.md')));
+
+    expect(find.byKey(const Key('files-card-plot.py')), findsOneWidget);
+    expect(find.byKey(const Key('files-nav-code')), findsOneWidget);
+    expect(cardCount(tester), 4);
+  });
+
+  testWidgets('只有代码类文件（默认不看）⇒ 空态提示去项目配置打开', (tester) async {
+    tester.view.physicalSize = const Size(1700, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late AppState state;
+    await tester.runAsync(
+      () async => state = await buildState(files: <String>['plot.py']),
+    );
+    await pumpHome(tester, state);
+    await openChat(tester);
+    await tester.tap(find.byKey(const Key('chat-files-toggle')));
+    await pumpUntilFound(tester, find.byKey(const Key('files-empty-title')));
+
+    expect(find.text('只找到代码类文件（1 个）'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('files-empty-detail'))).data,
+      contains('资源查看显示代码文件'),
+    );
+  });
+
+  testWidgets('资源边栏：保持会话窗下浏览资源，可收起与预览', (tester) async {
+    tester.view.physicalSize = const Size(1700, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late AppState state;
+    await tester.runAsync(() async => state = await buildState());
+    await pumpHome(tester, state);
+    await openChat(tester);
+
+    expect(find.byKey(const Key('files-sidebar-close')), findsNothing);
+    await tester.tap(find.byKey(const Key('chat-files-sidebar-toggle')));
+    await tester.pump();
+    await pumpUntilFound(tester, find.byKey(const Key('files-card-report.md')));
+
+    // 对话窗仍挂着（没切视图），边栏自带收起键、没有「返回对话」。
+    expect(find.byType(SessionChatPanel), findsOneWidget);
+    expect(find.byKey(const Key('chat-files-toggle')), findsOneWidget);
+    expect(find.byKey(const Key('files-sidebar-close')), findsOneWidget);
+    expect(find.byKey(const Key('chat-view-back')), findsNothing);
+    expect(find.byKey(const Key('files-toolbar')), findsOneWidget);
+    // 边栏宽度受限，工具条收成紧凑样式（单位切换键）。
+    expect(find.byKey(const Key('files-mode-toggle')), findsOneWidget);
+    expect(find.byKey(const Key('files-mode-grid-label')), findsNothing);
+    expect(find.byKey(const Key('files-card-plot.py')), findsNothing);
+
+    // 单击条目 → 预览弹窗（边栏没有右预览栏）。
+    await tester.tap(find.byKey(const Key('files-card-shot.png')));
+    await tester.pump();
+    await pumpUntilFound(tester, find.byKey(const Key('files-overlay')));
+    await tester.tap(find.byKey(const Key('files-overlay-close')));
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byKey(const Key('files-overlay')), findsNothing);
+
+    // 收起边栏：回到纯对话。
+    await tester.tap(find.byKey(const Key('files-sidebar-close')));
+    await tester.pump();
+    expect(find.byKey(const Key('files-sidebar-close')), findsNothing);
+    expect(find.byKey(const Key('files-toolbar')), findsNothing);
+    expect(find.byType(SessionChatPanel), findsOneWidget);
+  });
+
   group('内置预览（图片 / 视频 / 音频 / md / 文本）', () {
     const md = '# 标题一\n\n段落正文 hello-md\n';
 
@@ -389,6 +562,7 @@ void main() {
       await tester.runAsync(
         () async => state = await buildState(
           contents: const <String, String>{'plot.py': 'print("hi-code")\n'},
+          showCodeFiles: true,
         ),
       );
       await openFiles(tester, state);
@@ -590,7 +764,8 @@ void main() {
           reason: '宽窗口下应是弹窗而不是整屏');
       expect(tester.getTopLeft(pos).dy, lessThan(tester.view.physicalSize.height - 100));
       final before = tester.widget<Text>(pos).data!;
-      expect(RegExp(r'^[1-4] / 4$').hasMatch(before), isTrue, reason: before);
+      // 默认不看代码类文件（plot.py）：只剩 shot.png / img2.jpg / report.md。
+      expect(RegExp(r'^[1-3] / 3$').hasMatch(before), isTrue, reason: before);
 
       await tester.tap(find.byKey(const Key('files-overlay-next')));
       await tester.pump();
@@ -759,6 +934,7 @@ void main() {
       tester,
       find.byKey(const Key('files-card-attachments/upload.png')),
     );
-    expect(cardCount(tester), 5);
+    // 默认不看代码类文件（plot.py）：3 个产出 + 1 个附件 = 4。
+    expect(cardCount(tester), 4);
   });
 }

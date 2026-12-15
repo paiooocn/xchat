@@ -13,6 +13,7 @@ typedef ProjectDialogResult = ({
   String sandbox,
   String systemPrompt,
   bool memoryEnabled,
+  bool showCodeFiles,
 });
 
 
@@ -46,6 +47,9 @@ class _ProjectDialogState extends State<ProjectDialog> {
   /// 没设置过的老项目看 `.memory/` 是否已存在）。
   late bool _memoryEnabled;
 
+  /// 资源查看器是否列出「代码」类文件（默认不看）。
+  late bool _showCodeFiles;
+
   /// 记忆索引状态；点「初始化」后重建 future 刷新。
   Future<MemoryStatus>? _statusFuture;
 
@@ -55,6 +59,7 @@ class _ProjectDialogState extends State<ProjectDialog> {
     final state = context.read<AppState>();
     final existing = widget.existing;
     _memoryEnabled = existing == null ? true : state.isMemoryEnabled(existing);
+    _showCodeFiles = existing?.showCodeFiles ?? false;
     _statusFuture =
         existing == null ? null : state.projectMemoryStatus(existing);
   }
@@ -75,6 +80,7 @@ class _ProjectDialogState extends State<ProjectDialog> {
       sandbox: _sandbox.text.trim(),
       systemPrompt: _prompt.text.trim(),
       memoryEnabled: _memoryEnabled,
+      showCodeFiles: _showCodeFiles,
     ));
   }
 
@@ -129,6 +135,19 @@ class _ProjectDialogState extends State<ProjectDialog> {
                   '在工作目录里维护 .memory/：README / STATE / ARCHITECTURE / '
                   'GOTCHAS / MAP / PROMPT。本项目新建会话时自动注入记忆协议，'
                   'agent 会读写它。',
+                ),
+              ),
+              SwitchListTile(
+                key: const Key('project-show-code-switch'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                value: _showCodeFiles,
+                onChanged: (value) =>
+                    setState(() => _showCodeFiles = value),
+                title: const Text('资源查看显示代码文件'),
+                subtitle: const Text(
+                  '默认不看「代码」类文件（.dart / .py / .js / .yaml 等）；'
+                  '打开后本项目会话的资源查看与资源边栏会列出它们。',
                 ),
               ),
               if (existing != null)

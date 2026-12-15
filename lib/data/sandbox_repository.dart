@@ -32,6 +32,7 @@ class SandboxScan {
     required this.root,
     List<SandboxFile>? files,
     this.truncated = false,
+    this.skippedCodeCount = 0,
     this.error,
   }) : files = files ?? <SandboxFile>[];
 
@@ -39,6 +40,9 @@ class SandboxScan {
   final String root;
   final List<SandboxFile> files;
   final bool truncated;
+
+  /// `includeCode: false` 时被隐藏的「代码」类文件数（只计数，不列出）。
+  final int skippedCodeCount;
   final String? error;
 
   bool get ok => error == null;
@@ -84,9 +88,14 @@ class SandboxRepository {
   ///
   /// [includeAttachments] = false（默认）时跳过 `<sandbox>/attachments/` ——
   /// 那是用户拖进来的输入，不算 agent 产出（P7）。
+  ///
+  /// [includeCode] = false 时不列出「代码」类文件（`SandboxFileKind.code`），
+  /// 只把它们记进 [SandboxScan.skippedCodeCount]；默认 true 保持仓库层原样扫描，
+  /// 资源查看器按项目配置传参（默认不看代码）。
   Future<SandboxScan> scan(
     String sandbox, {
     bool includeAttachments = false,
+    bool includeCode = true,
     int maxDepth = kSandboxScanMaxDepth,
     int maxFiles = kSandboxScanMaxFiles,
   }) async {
@@ -106,6 +115,7 @@ class SandboxRepository {
 
     final files = <SandboxFile>[];
     var truncated = false;
+    var skippedCode = 0;
     String? unreadable;
 
     Future<void> walk(Directory current, int depth) async {
@@ -143,15 +153,18 @@ class SandboxRepository {
           // 拿不到 stat（被外部删掉 / 无权限）：照样列出来，卡片置灰。
           missing = true;
         }
-        files.add(
-          SandboxFile(
-            path: p.normalize(child.path),
-            relativePath: _relative(child.path, root),
-            sizeBytes: size,
-            modifiedAt: modified,
-            missing: missing,
-          ),
+        final file = SandboxFile(
+          path: p.normalize(child.path),
+          relativePath: _relative(child.path, root),
+          sizeBytes: size,
+          modifiedAt: modified,
+          missing: missing,
         );
+        if (!includeCode && file.kind == SandboxFileKind.code) {
+          skippedCode++;
+          continue;
+        }
+        files.add(file);
       }
       if (depth >= maxDepth) return;
       subdirs.sort((a, b) => a.path.compareTo(b.path));
@@ -171,7 +184,12 @@ class SandboxRepository {
     }
 
     files.sort((a, b) => a.relativePath.compareTo(b.relativePath));
-    return SandboxScan(root: root, files: files, truncated: truncated);
+    return SandboxScan(
+      root: root,
+      files: files,
+      truncated: truncated,
+      skippedCodeCount: skippedCode,
+    );
   }
 
   /// 读文本预览（最多 [kMaxTextAttachmentChars] 字，与附件同一口径）。

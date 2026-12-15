@@ -257,9 +257,15 @@ UI 发消息
    3/800（纪律相同：只 stat、`followLinks: false`、跳过 `.` 开头与
    `__pycache__`/`node_modules`/`build`/`dist`、单子目录失败只跳过、回 `truncated`）；
    `<sandbox>/attachments/` 默认排除，由 `scan(includeAttachments:)` 放行（P7）。
+   **「代码」类文件默认不看**：`Project.showCodeFiles`（项目 XML `<show_code_files>` /
+   `ProjectIndexEntry.show_code_files`，缺省 false；无项目会话同样不看）控制，
+   `SandboxRepository.scan(includeCode:)` 过滤并记 `skippedCodeCount`；
+   资源视图 / 资源边栏 / 顶栏「资源 n」计数统一按此口径（改口径只改这一处）。
    顶栏「资源 n」只读 `SessionController.producedFileCount` 缓存，**绝不在 build 里
    扫盘**；扫不出来（无目录 / 不可读）必须回**真实错误文案**，不许退化成
-   「还没有产出文件」。
+   「还没有产出文件」。会话主视窗右侧还可开**资源边栏**（`SessionFilesView(embedded: true)`，
+   宽度 260–340、主区 <640 不挂；对话仍可见），`embedded` 下头栏无返回条（改标题 + 收起键）、
+   条目单击直接进预览弹窗、工具条在 <560 收成图标式紧凑样式。
    舞台渲染只有一个出处 `lib/ui/widgets/file_preview_stage.dart`：图片 `Image.file` +
    `InteractiveViewer(1–6)`、Markdown **必须** `markdownView()`、文本/代码/CSV 走
    `SandboxRepository.readTextPreview`（上限 `kMaxTextAttachmentChars`）、Office 走

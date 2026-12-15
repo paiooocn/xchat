@@ -498,6 +498,7 @@ class _HomePageState extends State<HomePage> {
       sandbox: result.sandbox,
       systemPrompt: result.systemPrompt,
       memoryEnabled: result.memoryEnabled,
+      showCodeFiles: result.showCodeFiles,
     );
   }
 
@@ -510,7 +511,8 @@ class _HomePageState extends State<HomePage> {
       ..description = result.description
       ..sandbox = result.sandbox
       ..systemPrompt = result.systemPrompt
-      ..memoryEnabled = result.memoryEnabled;
+      ..memoryEnabled = result.memoryEnabled
+      ..showCodeFiles = result.showCodeFiles;
     await state.saveProject(project);
     // 打开记忆开关时补齐骨架；已存在的文件不会被覆盖。
     if (result.memoryEnabled) {
@@ -2818,6 +2820,9 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
   /// 主区视图：对话 ⇄ 产出文件（P1：同一个面板的两个视图，不新增路由）。
   _ChatPanelView _view = _ChatPanelView.chat;
 
+  /// 会话主视窗右侧的资源边栏（保持会话窗的同时浏览产出文件）。
+  bool _filesSidebarOpen = false;
+
   @override
   void initState() {
     super.initState();
@@ -2844,7 +2849,17 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
     if (widget.sessionId != oldWidget.sessionId) {
       _controller?.clearFilesViewRequest();
       _view = _ChatPanelView.chat;
+      _filesSidebarOpen = false;
     }
+  }
+
+  /// 本会话所属项目是否允许在资源查看里列出「代码」类文件（默认不看；
+  /// 不属于任何项目的会话同样不看）。
+  bool _projectShowsCodeFiles(Session session) {
+    final projectId = session.projectId;
+    if (projectId.isEmpty) return false;
+    return context.read<AppState>().projectById(projectId)?.showCodeFiles ??
+        false;
   }
 
   /// 扫一次产出文件数，回填 [SessionController.producedFileCount] 缓存。
@@ -2859,8 +2874,11 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
       controller.setProducedFileCount(0);
       return;
     }
-    final scan =
-        await context.read<AppState>().sandboxRepository.scan(session.sandbox);
+    final showCodeFiles = _projectShowsCodeFiles(session);
+    final scan = await context.read<AppState>().sandboxRepository.scan(
+          session.sandbox,
+          includeCode: showCodeFiles,
+        );
     if (!mounted) return;
     controller.setProducedFileCount(scan.error == null ? scan.files.length : 0);
   }
@@ -3160,6 +3178,8 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
     // 任务勾了「完成」→ 锁定发送（需求二）。取消勾选即恢复。
     final taskDone =
         widget.taskId != null && (session.taskById(widget.taskId)?.done ?? false);
+    // 「代码」类文件是否在资源查看里列出（项目配置，默认不看）。
+    final showCodeFiles = _projectShowsCodeFiles(session);
 
     // 从文件管理器把文件拖到对话主区 → 交给输入卡暂存（与「附件」按钮同一条路径）。
     return FileDropZone(
@@ -3180,6 +3200,11 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
               controller: controller,
               showControls: widget.mobileLayout,
               onShowFiles: () => setState(() => _view = _ChatPanelView.files),
+              onToggleFilesSidebar: widget.mobileLayout
+                  ? null
+                  : () =>
+                      setState(() => _filesSidebarOpen = !_filesSidebarOpen),
+              filesSidebarOpen: _filesSidebarOpen,
             ),
             const Divider(height: 1),
           ],
@@ -3188,6 +3213,7 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
               child: SessionFilesView(
                 key: ValueKey('files-${session.id}'),
                 sandbox: session.sandbox,
+                showCodeFiles: showCodeFiles,
                 onBack: () => setState(() => _view = _ChatPanelView.chat),
                 // 引用到对话：走输入卡已有的暂存通道（不变量 26/27，不复制）。
                 onStage: (path) => _inputKey.currentState?.stagePaths([path]),
@@ -3196,7 +3222,9 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
             )
           else
           Expanded(
-            child: Center(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final chat = Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 900),
                 child: ListView.builder(
@@ -3234,6 +3262,36 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
                   },
                 ),
               ),
+                );
+                // 资源边栏：宽屏才挂（太窄时让位给对话，不挤成两条缝）。
+                final showSidebar = _filesSidebarOpen &&
+                    constraints.maxWidth >= kFilesSidebarMinPanelWidth;
+                if (!showSidebar) return chat;
+                final sidebarWidth = (constraints.maxWidth *
+                        kFilesSidebarWidthFactor)
+                    .clamp(kFilesSidebarMinWidth, kFilesSidebarMaxWidth);
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: chat),
+                    const VerticalDivider(width: 1),
+                    SizedBox(
+                      width: sidebarWidth,
+                      child: SessionFilesView(
+                        key: ValueKey('files-sidebar-${session.id}'),
+                        sandbox: session.sandbox,
+                        showCodeFiles: showCodeFiles,
+                        embedded: true,
+                        onBack: () =>
+                            setState(() => _filesSidebarOpen = false),
+                        onStage: (path) =>
+                            _inputKey.currentState?.stagePaths([path]),
+                        onCountChanged: controller.setProducedFileCount,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
           if (controller.error != null || controller.notice != null)
@@ -3436,6 +3494,8 @@ class _Header extends StatelessWidget {
     required this.controller,
     this.showControls = false,
     this.onShowFiles,
+    this.onToggleFilesSidebar,
+    this.filesSidebarOpen = false,
   });
 
   final SessionController controller;
@@ -3445,6 +3505,12 @@ class _Header extends StatelessWidget {
 
   /// 切到资源视图；为空时不渲染入口胶囊（单测直接挂 `_Header` 的场景）。
   final VoidCallback? onShowFiles;
+
+  /// 开关右侧的资源边栏；为空（移动端）时不渲染开关。
+  final VoidCallback? onToggleFilesSidebar;
+
+  /// 资源边栏当前是否展开。
+  final bool filesSidebarOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -3476,6 +3542,15 @@ class _Header extends StatelessWidget {
               ),
               // 「资源 n」胶囊：常驻（n=0 不带数字），计数只读缓存、绝不扫盘。
               if (onShowFiles != null) _FilesPill(controller: controller, onTap: onShowFiles!),
+              // 资源边栏开关（排在「资源」胶囊右侧）：保持会话窗的同时浏览产出文件。
+              if (onToggleFilesSidebar != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: _FilesSidebarToggle(
+                    open: filesSidebarOpen,
+                    onTap: onToggleFilesSidebar!,
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 4),
@@ -3586,6 +3661,48 @@ class _FilesPill extends StatelessWidget {
                   ],
                 ],
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶栏第一行右侧的资源边栏开关（与「资源 n」胶囊并排）。
+///
+/// 展开后会话主区右侧多一列资源浏览器（[SessionFilesView] 的 `embedded` 模式），
+/// 对话仍是主区域，可以边聊边看产出文件。
+class _FilesSidebarToggle extends StatelessWidget {
+  const _FilesSidebarToggle({required this.open, required this.onTap});
+
+  final bool open;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final foreground = open
+        ? theme.colorScheme.onPrimaryContainer
+        : theme.colorScheme.onSurfaceVariant;
+    return Tooltip(
+      message: open ? '收起资源边栏' : '资源边栏：保持会话窗的同时浏览产出文件',
+      child: Material(
+        key: const Key('chat-files-sidebar-toggle'),
+        color: open
+            ? theme.colorScheme.primaryContainer
+            : theme.colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: SizedBox(
+            height: 26,
+            width: 32,
+            child: Icon(
+              open ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+              size: 15,
+              color: foreground,
             ),
           ),
         ),

@@ -1,5 +1,74 @@
 # STATE — 进度交接
 
+## 2026-12-10 · 资源查看器修订：代码类文件按项目配置显隐（默认不看）+ 会话主视窗资源边栏
+
+**需求**（用户）
+1. 资源查看中的「代码」类型文件，在项目配置（新建/编辑项目）里控制看 / 不看，默认不看。
+2. 在会话主视窗加资源查看边栏，可以在保持会话窗的同时浏览资源。
+
+**做了什么**
+
+- **代码文件显隐（项目级）**
+  - `Project.showCodeFiles`（默认 false）+ `ProjectIndexEntry.showCodeFiles`（json / XML
+    `<show_code_files>`，**只在 true 时写**，旧文件字节不变；默认值与旧的「都看」不同——
+    这是新需求的有意变更，索引不抬 `CatalogIndex.version`，旧索引读出来 false 正好是默认不看）。
+  - 项目对话框（`ProjectDialog`）新增开关 `Key('project-show-code-switch')`
+    「资源查看显示代码文件」；`ProjectDialogResult` 增 `showCodeFiles`；
+    `AppState.createProject(showCodeFiles:)` + `home_page._newProject/_editProject` 接线。
+  - `SandboxRepository.scan(includeCode:)`（默认 true 保持仓库层原样）：false 时跳过
+    `SandboxFileKind.code` 并计进 `SandboxScan.skippedCodeCount`；资源视图/边栏/顶栏计数
+    统一由此控制（`home_page._projectShowsCodeFiles(session)`，无项目会话 = false）；
+    `SessionFilesView.didUpdateWidget` 在开关变化时帧后重扫；左导航在不看时**不列代码入口**，
+    工作目录里只有代码文件时给空态提示「只找到代码类文件（n 个）」+ 去项目配置打开。
+- **资源边栏（会话主视窗右侧）**
+  - `SessionFilesView` 新增 `embedded`（边栏模式：头栏无「返回对话」改标题 + `files-sidebar-close`
+    收起键；条目单击直接进预览弹窗；工具条 <`kFilesToolbarCompactWidth`(560) 收成图标式紧凑样式
+    —— 分组/排序变图标菜单、网格⇄列表变单键 `files-mode-toggle`，窄屏下不再挤爆）。
+  - `_Header` 在「资源 n」胶囊左侧新增开关 `Key('chat-files-sidebar-toggle')`（`_FilesSidebarToggle`）；
+    `_SessionChatPanelState` 增 `_filesSidebarOpen`，对话分支用 `LayoutBuilder` 右侧挂
+    `SessionFilesView(embedded: true)`：主区宽度 ≥ `kFilesSidebarMinPanelWidth`(640) 才挂，
+    宽 = 主区 × 0.42 夹在 300–420；移动端（`mobileLayout`）不显示开关。
+
+**改了哪些文件**：`lib/data/sandbox_repository.dart`、`lib/models/project.dart`、
+`lib/data/xml/project_xml.dart`、`lib/models/catalog_index.dart`、`lib/state/app_state.dart`、
+`lib/ui/widgets/project_dialog.dart`、`lib/ui/widgets/session_files_view.dart`、
+`lib/ui/pages/home_page.dart`、`test/session_files_view_test.dart`、
+`test/sandbox_repository_test.dart`、`test/project_dialog_test.dart`、新增
+`test/project_show_code_test.dart`、`FEATURES.md`、`.memory/{STATE,ARCHITECTURE,GOTCHAS}`。
+
+**怎么验证**（已跑）
+```sh
+flutter analyze --no-pub lib test          # No issues found
+flutter test --no-pub test/session_files_view_test.dart \
+    test/sandbox_repository_test.dart test/project_dialog_test.dart \
+    test/project_show_code_test.dart      # 24 + 27 = 全绿
+flutter test --no-pub test/project_memory_test.dart test/project_prompt_test.dart \
+    test/project_memory_flow_test.dart test/home_flow_test.dart \
+    test/sandbox_file_test.dart test/project_archive_cascade_test.dart  # 62/62
+flutter test --no-pub                      # 724 passed, 1 skipped, 1 failed
+                                           # （既有失败、与本次无关：file_ops_test
+                                           #   「grep_file 忽略 .gitignore 里列出的目录」）
+```
+真机：①编辑项目 → 打开「资源查看显示代码文件」→ 会话资源视图列出 .py/.dart 并在左导航出现「代码」；
+关闭后隐掉（默认关）；②会话里点标题右侧的边栏图标 → 右侧出现资源列（对话不变），单击条目弹预览，
+点 ✕ 收起。
+
+**追加（同日）**：资源边栏开关挪到「资源 n」胶囊**右侧**；边栏收窄（宽 260–340，0.32 倍）；
+顶部类别 chips 行在放不下时支持**鼠标滚轮横向滚**（`PointerScrollEvent` → `_chipsScroll.jumpTo`）
+与**拖动**（`ScrollConfiguration.dragDevices` 含 touch/mouse/trackpad/stylus），
+测试 `test/session_files_view_test.dart` +1（本文件 25 例全绿）。
+
+**版号 / 提交**：`dist/bump_version.sh -m 0.10.4 -c` → **0.10.4+1**；
+提交 `feat(files): v0.10.4 — 资源查看器：代码文件按项目配置显隐、会话资源边栏、类别 chips 横向滚动`，
+打 annotated tag **`v0.10.4`** 并推送 `origin main` + tag。
+
+**下一步 / 遗留**
+- 已提交、已打标签、已推送。
+- 边栏开关不持久化（面板按会话 key 重建就复位）；主区 <640 时不挂边栏（开关仍可点，但不显示）。
+- 项目配置改动后顶栏「资源 n」缓存要等视图（或边栏）重扫才会刷新。
+
+---
+
 ## 2026-12-10 · **grep_file 搜索时忽略 `.gitignore` 里的目录**
 
 **需求**（用户）：`grep_file` 搜索目录的范围要主动忽略 `.gitignore` 文件内的目录。

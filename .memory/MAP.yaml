@@ -5,12 +5,12 @@
 #
 # 生成方式: dart run tool/gen_memory_index.dart
 meta:
-  generated_at: "2026-12-15 16:15"
-  git_sha: "b3c643b"
+  generated_at: "2026-12-15 16:50"
+  git_sha: "8eb469e"
   generator: "tool/gen_memory_index.dart"
   module_count: 15
   file_count: 169
-  line_count: 54614
+  line_count: 55118
 
 modules:
   - id: "agent"
@@ -34,7 +34,7 @@ modules:
         symbols: ["McpSession", "McpContent", "McpToolOutcome", "McpException", "flattenToolText", "toolInputSchema"]
   - id: "agent.tools"
     path: "lib/agent/tools"
-    lines: 3450
+    lines: 3600
     deps: ["core", "models", "pkg.llm_api"]
     files:
       - path: "lib/agent/tools/browser_session.dart"
@@ -44,8 +44,8 @@ modules:
         lines: 1152
         symbols: ["BuiltinTools", "WebSearchOutcome"]
       - path: "lib/agent/tools/file_ops.dart"
-        lines: 386
-        symbols: ["batchReport", "sandboxLabel", "globToRegExp"]
+        lines: 536
+        symbols: ["batchReport", "sandboxLabel", "globToRegExp", "GitIgnoreFilter"]
       - path: "lib/agent/tools/image_attach.dart"
         lines: 140
         symbols: ["toolImagePaths", "ImageAttachResult", "ToolImageAttachment"]
@@ -124,7 +124,7 @@ modules:
         symbols: ["applyWindowSize"]
   - id: "data"
     path: "lib/data"
-    lines: 2518
+    lines: 2536
     deps: ["core", "data.xml", "models"]
     files:
       - path: "lib/data/atomic_file.dart"
@@ -168,7 +168,7 @@ modules:
         lines: 57
         symbols: ["ProjectRepository"]
       - path: "lib/data/sandbox_repository.dart"
-        lines: 228
+        lines: 246
         symbols: ["SandboxScan", "SandboxTextPreview", "SandboxRepository"]
       - path: "lib/data/session_repository.dart"
         lines: 93
@@ -181,7 +181,7 @@ modules:
         symbols: ["TemplateRepository"]
   - id: "data.xml"
     path: "lib/data/xml"
-    lines: 1008
+    lines: 1013
     deps: ["core", "models"]
     files:
       - path: "lib/data/xml/cdata.dart"
@@ -192,7 +192,7 @@ modules:
         doc: "Serialization of Markdown notes: the front-matter header and the body."
         symbols: ["encodeNote", "titleFromBody", "previewFromBody", "parseTags"]
       - path: "lib/data/xml/project_xml.dart"
-        lines: 104
+        lines: 109
         symbols: ["ProjectXml"]
       - path: "lib/data/xml/session_xml.dart"
         lines: 395
@@ -227,7 +227,7 @@ modules:
         lines: 77
   - id: "models"
     path: "lib/models"
-    lines: 7643
+    lines: 7661
     deps: ["core"]
     files:
       - path: "lib/models/agent_mode.dart"
@@ -241,7 +241,7 @@ modules:
         lines: 141
         symbols: ["ArchiveBadge", "ArchiveProjectGroup"]
       - path: "lib/models/catalog_index.dart"
-        lines: 356
+        lines: 365
         symbols: ["SessionIndexEntry", "ProjectIndexEntry", "CatalogIndex"]
       - path: "lib/models/expertise.dart"
         lines: 161
@@ -288,7 +288,7 @@ modules:
         doc: "A `sessions/*.xml` / `projects/*.xml` file that the catalog index does not"
         symbols: ["OrphanFile"]
       - path: "lib/models/project.dart"
-        lines: 98
+        lines: 107
         symbols: ["Project"]
       - path: "lib/models/provider_config.dart"
         lines: 303
@@ -466,18 +466,18 @@ modules:
         symbols: ["SessionOps"]
   - id: "state"
     path: "lib/state"
-    lines: 1666
+    lines: 1668
     deps: ["agent", "agent.tools", "core", "data", "llm", "models", "pkg.llm_api", "session"]
     files:
       - path: "lib/state/app_state.dart"
-        lines: 1563
+        lines: 1565
         symbols: ["AppState"]
       - path: "lib/state/approval_center.dart"
         lines: 103
         symbols: ["ApprovalRequest", "ApprovalCenter"]
   - id: "ui.pages"
     path: "lib/ui/pages"
-    lines: 16436
+    lines: 16565
     deps: ["agent", "agent.tools", "app", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.theme", "ui.widgets", "util"]
     files:
       - path: "lib/ui/pages/archive_page.dart"
@@ -496,7 +496,7 @@ modules:
         lines: 219
         symbols: ["showFontTestDialog", "FontTestPanel"]
       - path: "lib/ui/pages/home_page.dart"
-        lines: 4095
+        lines: 4212
         symbols: ["HomePage", "SessionChatPanel"]
       - path: "lib/ui/pages/notes_panel.dart"
         lines: 1174
@@ -514,7 +514,7 @@ modules:
         lines: 394
         symbols: ["SearchPage"]
       - path: "lib/ui/pages/session_wizard_page.dart"
-        lines: 841
+        lines: 853
         symbols: ["SessionWizardPage"]
       - path: "lib/ui/pages/settings_page.dart"
         lines: 695
@@ -548,7 +548,7 @@ modules:
         symbols: ["AppTheme"]
   - id: "ui.widgets"
     path: "lib/ui/widgets"
-    lines: 9436
+    lines: 9618
     deps: ["agent", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.pages", "ui.theme", "util"]
     files:
       - path: "lib/ui/widgets/brand_mark.dart"
@@ -594,7 +594,7 @@ modules:
         lines: 771
         symbols: ["NoteList"]
       - path: "lib/ui/widgets/project_dialog.dart"
-        lines: 215
+        lines: 234
         symbols: ["ProjectDialogResult", "ProjectDialog"]
       - path: "lib/ui/widgets/reasoning_toggles.dart"
         lines: 122
@@ -604,7 +604,7 @@ modules:
         doc: "会话内的扩展可见性："
         symbols: ["SessionExtensionEntry", "SessionExtensionsPill", "SessionExtensionsNotice"]
       - path: "lib/ui/widgets/session_files_view.dart"
-        lines: 1906
+        lines: 2069
         symbols: ["FilesViewMode", "SessionFilesView"]
       - path: "lib/ui/widgets/session_info_dialog.dart"
         lines: 264
@@ -693,8 +693,8 @@ tests:
     lines: 221
     cases: 21
   - path: "test/file_ops_test.dart"
-    lines: 157
-    cases: 15
+    lines: 188
+    cases: 17
   - path: "test/helpers/test_theme.dart"
     lines: 30
     cases: 0
@@ -762,8 +762,8 @@ tests:
     lines: 110
     cases: 4
   - path: "test/project_dialog_test.dart"
-    lines: 125
-    cases: 2
+    lines: 173
+    cases: 3
   - path: "test/project_memory_flow_test.dart"
     lines: 189
     cases: 13
@@ -773,6 +773,9 @@ tests:
   - path: "test/project_prompt_test.dart"
     lines: 103
     cases: 8
+  - path: "test/project_show_code_test.dart"
+    lines: 79
+    cases: 6
   - path: "test/prompt_utils_test.dart"
     lines: 56
     cases: 7
@@ -786,8 +789,8 @@ tests:
     lines: 361
     cases: 28
   - path: "test/sandbox_repository_test.dart"
-    lines: 241
-    cases: 17
+    lines: 261
+    cases: 18
   - path: "test/sandbox_resolution_test.dart"
     lines: 185
     cases: 14
@@ -804,8 +807,8 @@ tests:
     lines: 227
     cases: 2
   - path: "test/session_files_view_test.dart"
-    lines: 765
-    cases: 20
+    lines: 869
+    cases: 24
   - path: "test/session_ops_test.dart"
     lines: 93
     cases: 7

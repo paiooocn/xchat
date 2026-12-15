@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -37,6 +38,17 @@ const double kFilesListRowHeight = 38;
 const double kFilesListHeaderHeight = 28;
 const double kFilesTypeChipRowHeight = 40;
 
+/// 工具条收成紧凑样式（图标按钮 + 单位切换键）的宽度阈值。
+const double kFilesToolbarCompactWidth = 560;
+
+/// 会话主视窗右侧「资源边栏」：主区宽度低于 [kFilesSidebarMinPanelWidth]
+/// 时不挂边栏（让位给对话）；否则宽 = 主区宽 × [kFilesSidebarWidthFactor]，
+/// 夹在 [kFilesSidebarMinWidth] 与 [kFilesSidebarMaxWidth] 之间。
+const double kFilesSidebarMinPanelWidth = 640;
+const double kFilesSidebarWidthFactor = 0.32;
+const double kFilesSidebarMinWidth = 260;
+const double kFilesSidebarMaxWidth = 340;
+
 /// 预览覆盖层在桌面端是**居中弹窗**：尺寸上限与距窗口边缘的最小留白。
 const double kFilesOverlayMaxWidth = 1240;
 const double kFilesOverlayMaxHeight = 900;
@@ -64,6 +76,8 @@ class SessionFilesView extends StatefulWidget {
     required this.onBack,
     required this.onStage,
     this.onCountChanged,
+    this.embedded = false,
+    this.showCodeFiles = false,
   });
 
   /// 会话工作目录（绝对路径）。
@@ -78,12 +92,23 @@ class SessionFilesView extends StatefulWidget {
   /// 扫描完成后回报条目数（顶栏胶囊的缓存计数）。
   final ValueChanged<int>? onCountChanged;
 
+  /// 边栏模式（会话主视窗右侧）：头栏不显示「返回对话」，换成标题 + 收起键；
+  /// 条目单击直接进预览弹窗（没有预览栏）。
+  final bool embedded;
+
+  /// 是否列出「代码」类文件（`SandboxFileKind.code`）。默认 **不看**，
+  /// 由项目配置（`Project.showCodeFiles`）控制。
+  final bool showCodeFiles;
+
   @override
   State<SessionFilesView> createState() => _SessionFilesViewState();
 }
 
 class _SessionFilesViewState extends State<SessionFilesView> {
   final _search = TextEditingController();
+
+  /// 顶部类别 chips 行的横向滚动（滚轮 / 拖动都能滚）。
+  final _chipsScroll = ScrollController();
 
   SandboxScan? _scan;
   bool _loading = true;
@@ -112,8 +137,22 @@ class _SessionFilesViewState extends State<SessionFilesView> {
   }
 
   @override
+  void didUpdateWidget(covariant SessionFilesView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.showCodeFiles != oldWidget.showCodeFiles ||
+        widget.sandbox != oldWidget.sandbox) {
+      if (!widget.showCodeFiles && _kindFilter == SandboxFileKind.code) {
+        _kindFilter = null;
+      }
+      // 真实 I/O 不在 build 里跑：帧后重扫（项目配置改了立即生效）。
+      WidgetsBinding.instance.addPostFrameCallback((_) => _rescan());
+    }
+  }
+
+  @override
   void dispose() {
     _search.dispose();
+    _chipsScroll.dispose();
     _zoom.dispose();
     super.dispose();
   }
@@ -143,6 +182,7 @@ class _SessionFilesViewState extends State<SessionFilesView> {
     final scan = await context.read<AppState>().sandboxRepository.scan(
       widget.sandbox,
       includeAttachments: _includeAttachments,
+      includeCode: widget.showCodeFiles,
     );
     if (!mounted) return;
     setState(() {
@@ -156,7 +196,11 @@ class _SessionFilesViewState extends State<SessionFilesView> {
     });
     widget.onCountChanged?.call(scan.files.length);
     if (announce) {
-      _toast(scan.error ?? '已扫描 · ${scan.files.length} 个文件 · ${scan.sizeLabel}');
+      final hidden = scan.skippedCodeCount > 0
+          ? '（已隐藏 ${scan.skippedCodeCount} 个代码文件）'
+          : '';
+      _toast(scan.error ??
+          '已扫描 · ${scan.files.length} 个文件 · ${scan.sizeLabel}$hidden');
     }
   }
 
@@ -264,6 +308,12 @@ class _SessionFilesViewState extends State<SessionFilesView> {
     final theme = Theme.of(context);
     final scan = _scan;
     final count = scan?.files.length ?? 0;
+    final hiddenCode = scan?.skippedCodeCount ?? 0;
+    final summary = _loading
+        ? '正在扫描工作目录…'
+        : '$count 个文件${hiddenCode > 0 ? ' · 隐藏 $hiddenCode 个代码' : ''} · '
+            '${scan?.sizeLabel ?? '0 B'}'
+            '${widget.embedded ? '' : ' · ${_shortSandbox()}'}';
     return Container(
       height: kFilesBackBarHeight,
       padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -273,30 +323,42 @@ class _SessionFilesViewState extends State<SessionFilesView> {
       ),
       child: Row(
         children: [
-          InkWell(
-            key: const Key('chat-view-back'),
-            borderRadius: BorderRadius.circular(6),
-            onTap: widget.onBack,
-            child: Padding(
+          if (widget.embedded)
+            Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
               child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.chevron_left, size: 18, color: theme.colorScheme.primary),
-                  Text(
-                    '返回对话',
-                    style: theme.textTheme.labelMedium
-                        ?.copyWith(color: theme.colorScheme.primary),
-                  ),
+                  Icon(Icons.folder_outlined,
+                      size: 15, color: theme.colorScheme.primary),
+                  const SizedBox(width: 5),
+                  Text('资源', style: theme.textTheme.labelMedium),
                 ],
               ),
+            )
+          else
+            InkWell(
+              key: const Key('chat-view-back'),
+              borderRadius: BorderRadius.circular(6),
+              onTap: widget.onBack,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Row(
+                  children: [
+                    Icon(Icons.chevron_left, size: 18, color: theme.colorScheme.primary),
+                    Text(
+                      '返回对话',
+                      style: theme.textTheme.labelMedium
+                          ?.copyWith(color: theme.colorScheme.primary),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              _loading
-                  ? '正在扫描工作目录…'
-                  : '$count 个文件 · ${scan?.sizeLabel ?? '0 B'} · ${_shortSandbox()}',
+              summary,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall
@@ -334,6 +396,20 @@ class _SessionFilesViewState extends State<SessionFilesView> {
               PopupMenuItem(value: 'copy_dir', child: Text('复制工作目录路径')),
             ],
           ),
+          if (widget.embedded)
+            IconButton(
+              key: const Key('files-sidebar-close'),
+              tooltip: '收起资源边栏',
+              iconSize: 16,
+              visualDensity: VisualDensity.compact,
+              style: IconButton.styleFrom(
+                minimumSize: const Size(28, 28),
+                maximumSize: const Size(28, 28),
+                padding: EdgeInsets.zero,
+              ),
+              onPressed: widget.onBack,
+              icon: const Icon(Icons.close),
+            ),
         ],
       ),
     );
@@ -414,15 +490,17 @@ class _SessionFilesViewState extends State<SessionFilesView> {
                   onTap: () => _selectKind(null),
                 ),
                 for (final kind in SandboxFileKind.values)
-                  _navRow(
-                    context,
-                    key: Key('files-nav-${kind.name}'),
-                    label: kind.label,
-                    icon: fileKindIcon(kind),
-                    count: kindCounts[kind] ?? 0,
-                    selected: _kindFilter == kind,
-                    onTap: () => _selectKind(kind),
-                  ),
+                  // 代码类文件不看时（项目配置默认）连入口也不列。
+                  if (kind != SandboxFileKind.code || widget.showCodeFiles)
+                    _navRow(
+                      context,
+                      key: Key('files-nav-${kind.name}'),
+                      label: kind.label,
+                      icon: fileKindIcon(kind),
+                      count: kindCounts[kind] ?? 0,
+                      selected: _kindFilter == kind,
+                      onTap: () => _selectKind(kind),
+                    ),
                 const SizedBox(height: 6),
                 _navHeading(context, '目录'),
                 _navRow(
@@ -570,25 +648,52 @@ class _SessionFilesViewState extends State<SessionFilesView> {
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
       ),
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        children: [
-          TagFilterChip(
-            label: '全部 ${files.length}',
-            selected: _kindFilter == null,
-            onSelected: (_) => _selectKind(null),
+      // 类别 badge 一行放不下时：桌面用鼠标滚轮横向滚，触屏/鼠标拖动也能滚
+      // （默认 ScrollBehavior 不把滚轮/鼠标拖动映射到横向 ListView）。
+      child: Listener(
+        onPointerSignal: (event) {
+          if (event is! PointerScrollEvent) return;
+          final delta =
+              event.scrollDelta.dy != 0 ? event.scrollDelta.dy : event.scrollDelta.dx;
+          if (delta == 0 || !_chipsScroll.hasClients) return;
+          final position = _chipsScroll.position;
+          _chipsScroll.jumpTo(
+            (position.pixels + delta).clamp(0.0, position.maxScrollExtent),
+          );
+        },
+        child: ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(
+            dragDevices: const <PointerDeviceKind>{
+              PointerDeviceKind.touch,
+              PointerDeviceKind.mouse,
+              PointerDeviceKind.trackpad,
+              PointerDeviceKind.stylus,
+            },
           ),
-          for (final kind in SandboxFileKind.values)
-            if ((counts[kind] ?? 0) > 0 || _kindFilter == kind)
-              Padding(
-                padding: const EdgeInsets.only(left: 6),
-                child: TagFilterChip(
-                  label: '${kind.label} ${counts[kind] ?? 0}',
-                  selected: _kindFilter == kind,
-                  onSelected: (_) => _selectKind(kind),
-                ),
+          child: ListView(
+            key: const Key('files-type-chips-list'),
+            controller: _chipsScroll,
+            scrollDirection: Axis.horizontal,
+            physics: const ClampingScrollPhysics(),
+            children: [
+              TagFilterChip(
+                label: '全部 ${files.length}',
+                selected: _kindFilter == null,
+                onSelected: (_) => _selectKind(null),
               ),
-        ],
+              for (final kind in SandboxFileKind.values)
+                if ((counts[kind] ?? 0) > 0 || _kindFilter == kind)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: TagFilterChip(
+                      label: '${kind.label} ${counts[kind] ?? 0}',
+                      selected: _kindFilter == kind,
+                      onSelected: (_) => _selectKind(kind),
+                    ),
+                  ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -604,94 +709,149 @@ class _SessionFilesViewState extends State<SessionFilesView> {
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: theme.colorScheme.outlineVariant)),
       ),
-      child: Row(
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 230),
-            child: TextField(
-              key: const Key('files-search'),
-              controller: _search,
-              style: theme.textTheme.bodySmall,
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: '搜索文件名 / 相对路径',
-                prefixIcon: const Icon(Icons.search, size: 15),
-                prefixIconConstraints: const BoxConstraints(minWidth: 30),
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.close, size: 14),
-                        tooltip: '清空',
-                        onPressed: () {
-                          _search.clear();
-                          setState(() => _query = '');
-                        },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // 边栏 / 窄窗口：工具条收成紧凑样式（图标按钮 + 网格⇄列表单键），
+          // 否则分组/排序/模式按钮会把搜索框挤没。
+          final compact = constraints.maxWidth < kFilesToolbarCompactWidth;
+          final search = _buildSearchField(context);
+          return Row(
+            children: [
+              if (compact)
+                Expanded(child: search)
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 230),
+                  child: search,
+                ),
+              const SizedBox(width: 8),
+              if (_hasFilter)
+                compact
+                    ? IconButton(
+                        key: const Key('files-clear-filter'),
+                        tooltip: '清空筛选',
+                        iconSize: 15,
+                        visualDensity: VisualDensity.compact,
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size(28, 28),
+                          maximumSize: const Size(28, 28),
+                          padding: EdgeInsets.zero,
+                        ),
+                        onPressed: _clearFilters,
+                        icon: const Icon(Icons.filter_alt_off_outlined),
+                      )
+                    : TextButton(
+                        key: const Key('files-clear-filter'),
+                        onPressed: _clearFilters,
+                        child: const Text('清空筛选'),
                       ),
-                suffixIconConstraints: const BoxConstraints(minWidth: 28),
+              if (!compact)
+                const Spacer()
+              else
+                const SizedBox(width: 2),
+              _menuButton(
+                key: const Key('files-group-menu'),
+                icon: Icons.merge_type,
+                label: compact ? null : '分组：${_groupBy.label}',
+                hint: '分组方式：${_groupBy.label}',
+                values: [for (final by in SandboxFileGroupBy.values) by],
+                selected: _groupBy,
+                onSelected: (by) => setState(() => _groupBy = by),
+                labelOf: (by) => by.label,
               ),
-              onChanged: (value) => setState(() => _query = value),
-            ),
-          ),
-          const SizedBox(width: 8),
-          if (_hasFilter)
-            TextButton(
-              key: const Key('files-clear-filter'),
-              onPressed: _clearFilters,
-              child: const Text('清空筛选'),
-            ),
-          const Spacer(),
-          _menuButton(
-            key: const Key('files-group-menu'),
-            icon: Icons.merge_type,
-            label: '分组：${_groupBy.label}',
-            hint: '分组方式',
-            values: [for (final by in SandboxFileGroupBy.values) by],
-            selected: _groupBy,
-            onSelected: (by) => setState(() => _groupBy = by),
-            labelOf: (by) => by.label,
-          ),
-          _menuButton(
-            key: const Key('files-sort-menu'),
-            icon: Icons.sort,
-            label: '${_sortBy.label}${_sortAscending ? ' ↑' : ' ↓'}',
-            hint: '排序方式',
-            values: [for (final by in SandboxFileSortBy.values) by],
-            selected: _sortBy,
-            onSelected: _selectSort,
-            labelOf: (by) => by.label,
-          ),
-          const SizedBox(width: 4),
-          SegmentedButton<FilesViewMode>(
-            showSelectedIcon: false,
-            style: SegmentedButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: const Size(0, 28),
-            ),
-            segments: const [
-              ButtonSegment<FilesViewMode>(
-                value: FilesViewMode.grid,
-                icon: Icon(Icons.grid_view_outlined, size: 16),
-                label: Text('网格', key: Key('files-mode-grid-label')),
+              _menuButton(
+                key: const Key('files-sort-menu'),
+                icon: Icons.sort,
+                label: compact
+                    ? null
+                    : '${_sortBy.label}${_sortAscending ? ' ↑' : ' ↓'}',
+                hint: '排序方式：${_sortBy.label}',
+                values: [for (final by in SandboxFileSortBy.values) by],
+                selected: _sortBy,
+                onSelected: _selectSort,
+                labelOf: (by) => by.label,
               ),
-              ButtonSegment<FilesViewMode>(
-                value: FilesViewMode.list,
-                icon: Icon(Icons.view_list_outlined, size: 16),
-                label: Text('列表', key: Key('files-mode-list-label')),
-              ),
+              const SizedBox(width: 4),
+              if (compact)
+                IconButton(
+                  key: const Key('files-mode-toggle'),
+                  tooltip: _mode == FilesViewMode.grid ? '切换为列表' : '切换为网格',
+                  iconSize: 16,
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(28, 28),
+                    maximumSize: const Size(28, 28),
+                    padding: EdgeInsets.zero,
+                  ),
+                  onPressed: () => setState(() => _mode =
+                      _mode == FilesViewMode.grid
+                          ? FilesViewMode.list
+                          : FilesViewMode.grid),
+                  icon: Icon(_mode == FilesViewMode.grid
+                      ? Icons.view_list_outlined
+                      : Icons.grid_view_outlined),
+                )
+              else
+                SegmentedButton<FilesViewMode>(
+                  showSelectedIcon: false,
+                  style: SegmentedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 28),
+                  ),
+                  segments: const [
+                    ButtonSegment<FilesViewMode>(
+                      value: FilesViewMode.grid,
+                      icon: Icon(Icons.grid_view_outlined, size: 16),
+                      label: Text('网格', key: Key('files-mode-grid-label')),
+                    ),
+                    ButtonSegment<FilesViewMode>(
+                      value: FilesViewMode.list,
+                      icon: Icon(Icons.view_list_outlined, size: 16),
+                      label: Text('列表', key: Key('files-mode-list-label')),
+                    ),
+                  ],
+                  selected: {_mode},
+                  onSelectionChanged: (value) => setState(() => _mode = value.first),
+                ),
             ],
-            selected: {_mode},
-            onSelectionChanged: (value) => setState(() => _mode = value.first),
-          ),
-        ],
+          );
+        },
       ),
+    );
+  }
+
+  Widget _buildSearchField(BuildContext context) {
+    final theme = Theme.of(context);
+    return TextField(
+      key: const Key('files-search'),
+      controller: _search,
+      style: theme.textTheme.bodySmall,
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: '搜索文件名 / 相对路径',
+        prefixIcon: const Icon(Icons.search, size: 15),
+        prefixIconConstraints: const BoxConstraints(minWidth: 30),
+        suffixIcon: _query.isEmpty
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.close, size: 14),
+                tooltip: '清空',
+                onPressed: () {
+                  _search.clear();
+                  setState(() => _query = '');
+                },
+              ),
+        suffixIconConstraints: const BoxConstraints(minWidth: 28),
+      ),
+      onChanged: (value) => setState(() => _query = value),
     );
   }
 
   Widget _menuButton<T>({
     required Key key,
     required IconData icon,
-    required String label,
+    required String? label,
     required String hint,
     required List<T> values,
     required T? selected,
@@ -702,32 +862,35 @@ class _SessionFilesViewState extends State<SessionFilesView> {
     final theme = Theme.of(context);
     return PopupMenuButton<T>(
       key: key,
-      tooltip: '$hint：$label',
+      tooltip: hint,
       padding: EdgeInsets.zero,
       position: PopupMenuPosition.under,
       onSelected: onSelected,
       style: IconButton.styleFrom(
         minimumSize: const Size(0, 28),
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: EdgeInsets.symmetric(horizontal: label == null ? 6 : 8),
         visualDensity: VisualDensity.compact,
       ),
       itemBuilder: (context) => [
         for (final value in values)
           PopupMenuItem<T>(value: value, child: Text(labelOf(value))),
       ],
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 15, color: theme.colorScheme.onSurfaceVariant),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: theme.textTheme.labelSmall
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-          ),
-          Icon(Icons.expand_more, size: 15, color: theme.colorScheme.onSurfaceVariant),
-        ],
-      ),
+      child: label == null
+          ? Icon(icon, size: 16, color: theme.colorScheme.onSurfaceVariant)
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 15, color: theme.colorScheme.onSurfaceVariant),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: theme.textTheme.labelSmall
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+                Icon(Icons.expand_more,
+                    size: 15, color: theme.colorScheme.onSurfaceVariant),
+              ],
+            ),
     );
   }
 
@@ -751,6 +914,19 @@ class _SessionFilesViewState extends State<SessionFilesView> {
       );
     }
     if ((scan?.files.isEmpty ?? true) && !_hasFilter) {
+      final hiddenCode = scan?.skippedCodeCount ?? 0;
+      if (hiddenCode > 0) {
+        // 工作目录里只有代码类文件：默认不看，提示去项目配置打开。
+        return _buildEmptyState(
+          context,
+          icon: Icons.code_off,
+          title: '只找到代码类文件（$hiddenCode 个）',
+          detail: '「代码」类文件默认不在资源查看里显示；'
+              '到 项目配置（编辑项目）打开「资源查看显示代码文件」后可见。',
+          actionLabel: '打开工作目录',
+          onAction: _openSandbox,
+        );
+      }
       return _buildEmptyState(
         context,
         icon: Icons.folder_open_outlined,
@@ -902,8 +1078,18 @@ class _SessionFilesViewState extends State<SessionFilesView> {
     final selected = _selected?.path == file.path;
     return GestureDetector(
       key: Key('files-card-${file.relativePath}'),
-      onTap: () => setState(() => _selected = file),
-      onDoubleTap: () => _showOverlay(_visible, _visible.indexOf(file)),
+      // 边栏 / 无预览栏时单击即开预览弹窗（没有右栏可看，选中无意义）。
+      onTap: () {
+        if (widget.embedded) {
+          final files = _visible;
+          _showOverlay(files, files.indexOf(file));
+        } else {
+          setState(() => _selected = file);
+        }
+      },
+      onDoubleTap: widget.embedded
+          ? null
+          : () => _showOverlay(_visible, _visible.indexOf(file)),
       child: Semantics(
         label: '${file.name}, ${file.kind.label}, ${file.sizeLabel}, '
             '${formatSandboxModified(file.modifiedAt)}',
@@ -1086,11 +1272,20 @@ class _SessionFilesViewState extends State<SessionFilesView> {
     final selected = _selected?.path == file.path;
     return InkWell(
       key: Key('files-row-${file.relativePath}'),
-      onTap: () => setState(() => _selected = file),
-      onDoubleTap: () {
-        final files = _visible;
-        _showOverlay(files, files.indexOf(file));
+      onTap: () {
+        if (widget.embedded) {
+          final files = _visible;
+          _showOverlay(files, files.indexOf(file));
+        } else {
+          setState(() => _selected = file);
+        }
       },
+      onDoubleTap: widget.embedded
+          ? null
+          : () {
+              final files = _visible;
+              _showOverlay(files, files.indexOf(file));
+            },
       child: Container(
         height: kFilesListRowHeight,
         padding: const EdgeInsets.symmetric(horizontal: 8),

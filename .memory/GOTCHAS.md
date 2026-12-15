@@ -698,6 +698,18 @@ data for current backend (SkSL). Found stages: Vulkan
 
 ## §39 会话资源查看器（`SessionFilesView`）的三个坑
 
+- **「代码」类文件默认不看（项目配置控制）**：`Project.showCodeFiles`（默认 false，
+  存 `<show_code_files>` / `ProjectIndexEntry.show_code_files`，**不用抬
+  `CatalogIndex.version`** —— 缺省值与旧语义一致）→ `SandboxRepository.scan(includeCode:)`
+  过滤并记 `SandboxScan.skippedCodeCount`。资源视图、资源边栏、顶栏计数三处必须用
+  同一个值（`_projectShowsCodeFiles(session)`）；store 里的项目改了开关后，
+  `SessionFilesView.didUpdateWidget` 会帧后重扫。测试的 `buildState()` 默认
+  `showCodeFiles: false`，靠 `plot.py` 断言的用例必须显式传 `showCodeFiles: true`。
+- **能自动插入的边栏 (`embedded: true`) 与全页视图共用同一个 `SessionFilesView`**：
+  区别只在头栏（无 `chat-view-back`，改标题 + `files-sidebar-close`）、条目单击行为
+  （直接开预览弹窗，因为没有右预览栏）、工具条宽度（<`kFilesToolbarCompactWidth`
+  收成 `files-mode-toggle` 单键）。别为边栏另写一份浏览逻辑；边栏宽度 / 挂不挂由
+  `home_page` 的 `LayoutBuilder` 决定（主区 <`kFilesSidebarMinPanelWidth` 时不挂）。
 - **进视图的扫描不在 build 里**：`initState` 只登记一个 post-frame 回调去
   `SandboxRepository.scan`，首帧是骨架屏。顶栏「资源 n」同理只读
   `SessionController.producedFileCount`，**任何在 build / didChangeDependencies 里

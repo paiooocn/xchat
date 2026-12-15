@@ -17,6 +17,7 @@ class Project {
     this.archivedAt,
     this.systemPrompt = '',
     this.memoryEnabled,
+    this.showCodeFiles = false,
     List<String>? tags,
   }) : tags = tags ?? <String>[];
 
@@ -56,6 +57,12 @@ class Project {
   ///     if a `.memory/` directory is still around.
   bool? memoryEnabled;
 
+  /// 资源查看器是否列出「代码」类文件（`.dart` / `.py` / `.js` / `.yaml` …）。
+  ///
+  /// 默认 **不看**（false）：项目配置（新建 / 编辑项目）里的开关控制本项目的会话；
+  /// 不属于任何项目的会话同样按 false 处理。
+  bool showCodeFiles;
+
   /// 项目标签（侧栏展示 badge，可随会话一起按标签筛选）。
   List<String> tags;
 
@@ -72,6 +79,7 @@ class Project {
         'model': model,
         'system_prompt': systemPrompt,
         if (memoryEnabled != null) 'memory_enabled': memoryEnabled,
+        if (showCodeFiles) 'show_code_files': true,
         if (archivedAt != null) 'archived_at': archivedAt!.toUtc().toIso8601String(),
         if (tags.isNotEmpty) 'tags': tags,
       };
@@ -91,6 +99,7 @@ class Project {
       memoryEnabled: json.containsKey('memory_enabled')
           ? asBool(json['memory_enabled'], fallback: false)
           : null,
+      showCodeFiles: asBool(json['show_code_files'], fallback: false),
       archivedAt: DateTime.tryParse(asString(json['archived_at']) ?? ''),
       tags: asStringList(json['tags']),
     );

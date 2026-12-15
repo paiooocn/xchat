@@ -41,6 +41,10 @@ class ProjectXml {
     if (project.memoryEnabled != null) {
       out.leafText('memory_enabled', project.memoryEnabled! ? 'true' : 'false');
     }
+    // Absent element = 不看（默认）；只在打开时写，旧文件字节不变。
+    if (project.showCodeFiles) {
+      out.leafText('show_code_files', 'true');
+    }
     if (project.archivedAt != null) {
       out.leafText('archived_at', project.archivedAt!.toUtc().toIso8601String());
     }
@@ -86,6 +90,7 @@ class ProjectXml {
           .where((t) => t.isNotEmpty)
           .toList(),
       memoryEnabled: rawMemory == null ? null : rawMemory == 'true',
+      showCodeFiles: readTextTrim(root, 'show_code_files') == 'true',
       archivedAt: DateTime.tryParse(readTextOrEmpty(root, 'archived_at')),
     );
   }

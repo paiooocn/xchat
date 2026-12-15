@@ -121,4 +121,52 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('项目配置「资源查看显示代码文件」默认关，可打开', (tester) async {
+    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late AppState state;
+    await tester.runAsync(() async => state = await buildState());
+    ProjectDialogResult? result;
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: state,
+        child: MaterialApp(
+          theme: testTheme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    result = await showDialog<ProjectDialogResult>(
+                      context: context,
+                      builder: (_) => const ProjectDialog(),
+                    );
+                  },
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final sw = find.byKey(const Key('project-show-code-switch'));
+    expect(sw, findsOneWidget);
+    expect(tester.widget<SwitchListTile>(sw).value, isFalse);
+
+    await tester.tap(sw);
+    await tester.pump();
+    expect(tester.widget<SwitchListTile>(sw).value, isTrue);
+
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(result?.showCodeFiles, isTrue);
+    expect(tester.takeException(), isNull);
+  });
 }
