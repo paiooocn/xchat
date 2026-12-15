@@ -152,5 +152,36 @@ void main() {
       expect(result, contains('1 match(es)'));
       expect(result, isNot(contains('bin.dat')));
     });
+
+    test('忽略 .gitignore 里列出的目录', () async {
+      write('.gitignore', '# 忽略\nbuild/\n/tmp_out\nlogs\ndist/*\n');
+      write('build/a.txt', 'target');
+      write('sub/build/b.txt', 'target');
+      write('tmp_out/c.txt', 'target');
+      write('logs/d.txt', 'target');
+      write('dist/e.txt', 'target');
+      write('src/keep.txt', 'target');
+      final tool = buildGrepFileTool(PathGuard(sandbox.path));
+      final result = '${await tool.call({'pattern': 'target'})}';
+      expect(result, contains('src/keep.txt:1:'));
+      expect(result, isNot(contains('build/a.txt')));
+      expect(result, isNot(contains('sub/build/b.txt')));
+      expect(result, isNot(contains('tmp_out/c.txt')));
+      expect(result, isNot(contains('logs/d.txt')));
+      expect(result, isNot(contains('dist/e.txt')));
+    });
+
+    test('子目录的 .gitignore 同样生效且支持取反', () async {
+      write('sub/.gitignore', 'out/\n!out/keep/\n');
+      write('sub/out/a.txt', 'target');
+      write('sub/out/keep/b.txt', 'target');
+      write('sub/ok.txt', 'target');
+      final tool = buildGrepFileTool(PathGuard(sandbox.path));
+      final result = '${await tool.call({'pattern': 'target'})}';
+      expect(result, contains('sub/ok.txt:1:'));
+      expect(result, isNot(contains('sub/out/a.txt')));
+      // 父目录本身被忽略，取反规则不会让遍历进入它。
+      expect(result, isNot(contains('sub/out/keep/b.txt')));
+    });
   });
 }

@@ -1,5 +1,30 @@
 # STATE — 进度交接
 
+## 2026-12-10 · **grep_file 搜索时忽略 `.gitignore` 里的目录**
+
+**需求**（用户）：`grep_file` 搜索目录的范围要主动忽略 `.gitignore` 文件内的目录。
+
+**做了什么**（`lib/agent/tools/file_ops.dart`）
+- 新增 `GitIgnoreFilter`（解析 `#` 注释 / `!` 取反 / 结尾 `/` / 前导 `/` 锚定 /
+  含 `/` 相对路径 / `*`·`?`·`**`，复用 `globToRegExp`）：不含 `/` 的模式按目录名在
+  任意层匹配；`evaluate(dirPath, ignored)` 在已有状态上按规则顺序求值（后者覆盖前者）。
+- 新增 `_loadGitIgnore` / `_gitIgnoreChain`（沙箱根 → 搜索根之间每层 `.gitignore`，
+  外层先、内层覆盖）/ `_dirIgnored` / `_collectGrepFiles`。
+- `buildGrepFileTool` 的目录分支由 `dir.list(recursive: true)` 改为自建递归
+  `_collectGrepFiles`：遇到被忽略目录（或 `.git`）整棵跳过；进入子目录时加载其
+  `.gitignore` 并叠加；子目录不可读跳过；仍保留 5000 文件上限与 `glob` 过滤。
+- 工具 description 补「会自动跳过 .gitignore 里列出的目录与 .git」。
+- 测试：`test/file_ops_test.dart` 新增 2 例（根 `.gitignore` 各类模式；子目录
+  `.gitignore` + 取反不越过被忽略的父目录）。
+
+**下一步 / 遗留**：取反规则无法把被忽略父目录下的子目录重新包含（父目录已被整棵剪掉，
+与 git 不重新进入被忽略目录的语义一致）。
+
+**版号 / 提交**：`0.10.2+1` → **`0.10.3+1`**（`dist/bump_version.sh -m 0.10.3 -c`），
+已提交，按用户要求未打标签、未推送、未跑测试/analyze。
+
+---
+
 ## 2026-12-10 · **新建会话页页顶右侧加「创建」按钮**
 
 **需求**（用户）：新建会话页（`SessionWizardPage`）不改动任何设置时也要拖到底部点「创建」，

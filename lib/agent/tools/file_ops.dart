@@ -96,6 +96,153 @@ RegExp globToRegExp(String glob) {
   return RegExp(buffer.toString());
 }
 
+/// 一个 `.gitignore` 解析出的目录忽略规则（只用于遍历时整棵跳过目录）。
+///
+/// 支持 `#` 注释、`!` 取反、结尾 `/`（仅目录）、前导 `/` 锚定、含 `/` 的相对
+/// 路径、`*` / `?` / `**` 通配；不含 `/` 的模式按目录名在任意层匹配。
+class GitIgnoreFilter {
+  GitIgnoreFilter._(this.baseDir, this._rules);
+
+  /// 解析 [content]（[baseDir] = 该 `.gitignore` 所在目录）。
+  factory GitIgnoreFilter.parse(String baseDir, String content) {
+    final rules = <_IgnoreRule>[];
+    for (final raw in content.split('\n')) {
+      var line = raw.trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      if (line.startsWith(r'\#') || line.startsWith(r'\!')) {
+        line = line.substring(1);
+      }
+      var negated = false;
+      if (line.startsWith('!')) {
+        negated = true;
+        line = line.substring(1);
+      }
+      if (line.endsWith('/')) line = line.substring(0, line.length - 1);
+      var anchored = false;
+      if (line.startsWith('/')) {
+        anchored = true;
+        line = line.substring(1);
+      }
+      if (line.isEmpty) continue;
+      if (line.contains('/')) anchored = true;
+      rules.add(_IgnoreRule(
+        pattern: globToRegExp(line),
+        negated: negated,
+        anchored: anchored,
+      ));
+    }
+    return GitIgnoreFilter._(p.normalize(p.absolute(baseDir)), rules);
+  }
+
+  final String baseDir;
+  final List<_IgnoreRule> _rules;
+
+  /// 在已有 [ignored] 状态上应用本文件的规则（顺序求值，后者覆盖前者）。
+  bool evaluate(String dirPath, bool ignored) {
+    if (_rules.isEmpty) return ignored;
+    final rel = p.relative(dirPath, from: baseDir);
+    if (rel == '.' || rel == '..' || rel.startsWith('..${p.separator}')) {
+      return ignored;
+    }
+    final normalized = rel.replaceAll(p.separator, '/');
+    final name = p.posix.basename(normalized);
+    for (final rule in _rules) {
+      if (rule.pattern.hasMatch(rule.anchored ? normalized : name)) {
+        ignored = !rule.negated;
+      }
+    }
+    return ignored;
+  }
+}
+
+class _IgnoreRule {
+  _IgnoreRule({
+    required this.pattern,
+    required this.negated,
+    required this.anchored,
+  });
+
+  final RegExp pattern;
+  final bool negated;
+  final bool anchored;
+}
+
+/// 读 `<dir>/.gitignore`（不存在/读不了 → null）。
+Future<GitIgnoreFilter?> _loadGitIgnore(String dir) async {
+  final file = File(p.join(dir, '.gitignore'));
+  try {
+    if (!await file.exists()) return null;
+    return GitIgnoreFilter.parse(dir, await file.readAsString());
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 从沙箱根到 [root] 之间的所有 `.gitignore`（外层在前、内层覆盖）。
+Future<List<GitIgnoreFilter>> _gitIgnoreChain(String base, String root) async {
+  final chain = <GitIgnoreFilter>[];
+  Future<void> append(String dir) async {
+    final filter = await _loadGitIgnore(dir);
+    if (filter != null) chain.add(filter);
+  }
+
+  await append(base);
+  final rel = p.relative(root, from: base);
+  if (rel != '.' && rel.isNotEmpty && !rel.startsWith('..')) {
+    var current = base;
+    for (final segment in p.split(rel)) {
+      current = p.join(current, segment);
+      await append(current);
+    }
+  }
+  return chain;
+}
+
+bool _dirIgnored(String dirPath, List<GitIgnoreFilter> filters) {
+  var ignored = false;
+  for (final filter in filters) {
+    ignored = filter.evaluate(dirPath, ignored);
+  }
+  return ignored;
+}
+
+/// 递归收集待检索文件；命中 `.gitignore` 的目录整棵跳过。
+Future<void> _collectGrepFiles(
+  Directory dir,
+  String base,
+  RegExp? filePattern,
+  List<File> files,
+  List<GitIgnoreFilter> filters, {
+  bool includeOwnGitIgnore = true,
+}) async {
+  if (files.length >= 5000) return;
+  var active = filters;
+  if (includeOwnGitIgnore) {
+    final own = await _loadGitIgnore(dir.path);
+    if (own != null) active = <GitIgnoreFilter>[...filters, own];
+  }
+  final List<FileSystemEntity> entries;
+  try {
+    entries = await dir.list(followLinks: false).toList();
+  } catch (_) {
+    // 单个子目录不可读时跳过，不整次失败。
+    return;
+  }
+  for (final entity in entries) {
+    if (files.length >= 5000) return;
+    if (entity is Directory) {
+      if (p.basename(entity.path) == '.git') continue;
+      if (_dirIgnored(entity.path, active)) continue;
+      await _collectGrepFiles(entity, base, filePattern, files, active);
+    } else if (entity is File) {
+      final rel = p.relative(entity.path, from: base);
+      if (rel.split(p.separator).contains('.git')) continue;
+      if (filePattern != null && !filePattern.hasMatch(rel)) continue;
+      files.add(entity);
+    }
+  }
+}
+
 /// `mv_file` — 改名 / 移动文件或目录（限定在沙箱内）。
 LlmTool buildMvFileTool(PathGuard guard) => FunctionTool(
       name: 'mv_file',
@@ -261,6 +408,7 @@ LlmTool buildGrepFileTool(PathGuard guard) => FunctionTool(
       name: 'grep_file',
       description: '在沙箱内按正则检索文件内容（纯 Dart 实现，不依赖外部 grep 命令）。'
           '默认递归搜索 path 目录下的所有文本文件，可用 glob 过滤文件名（如 **/*.py）；'
+          '会自动跳过 .gitignore 里列出的目录与 .git；'
           '输出格式为 路径:行号: 匹配行，二进制文件自动跳过。',
       parameters: objectSchema(
         properties: {
@@ -309,14 +457,16 @@ LlmTool buildGrepFileTool(PathGuard guard) => FunctionTool(
         } else {
           final dir = Directory(root);
           if (!await dir.exists()) return 'ERROR: not a directory: $root';
-          await for (final entity in dir.list(recursive: true, followLinks: false)) {
-            if (entity is! File) continue;
-            final rel = p.relative(entity.path, from: base);
-            if (rel.split(p.separator).contains('.git')) continue;
-            if (filePattern != null && !filePattern.hasMatch(rel)) continue;
-            files.add(entity);
-            if (files.length >= 5000) break;
-          }
+          final normalizedRoot = p.normalize(p.absolute(root));
+          final filters = await _gitIgnoreChain(base, normalizedRoot);
+          await _collectGrepFiles(
+            dir,
+            base,
+            filePattern,
+            files,
+            filters,
+            includeOwnGitIgnore: false,
+          );
         }
 
         final results = <String>[];
