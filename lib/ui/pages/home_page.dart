@@ -80,6 +80,65 @@ final ButtonStyle _brandRowIconStyle = IconButton.styleFrom(
   visualDensity: VisualDensity.compact,
 );
 
+/// 批量归档的范围键：「全局会话」段 vs 某个项目组（各有一套独立的开关与选中集）。
+const String _batchGlobalScope = 'global';
+String _batchProjectScope(String projectId) => 'project:$projectId';
+
+/// 批量归档图标的三态颜色（需求明确要求用颜色区分状态 —— 固定色，
+/// 浅色/深色主题各取一套）：
+/// 灰 = 未开启；深蓝 = 开启、未选；深红 = 开启、已选 ≥1。
+Color _batchArchiveColor(
+  BuildContext context, {
+  required bool enabled,
+  required bool hasSelection,
+}) {
+  final theme = Theme.of(context);
+  if (!enabled) return theme.colorScheme.onSurfaceVariant;
+  final dark = theme.brightness == Brightness.dark;
+  if (hasSelection) {
+    return dark ? const Color(0xFFEF9A9A) : const Color(0xFFC62828);
+  }
+  return dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0);
+}
+
+/// 全局会话 / 项目组标题栏上的批量归档图标按钮（三态靠颜色区分）。
+class _BatchArchiveButton extends StatelessWidget {
+  const _BatchArchiveButton({
+    super.key,
+    required this.enabled,
+    required this.selectedCount,
+    required this.onPressed,
+  });
+
+  final bool enabled;
+  final int selectedCount;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: !enabled
+          ? '批量归档'
+          : selectedCount > 0
+              ? '归档选中的 $selectedCount 个会话'
+              : '退出批量归档',
+      iconSize: 18,
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+      icon: Icon(
+        Icons.archive_outlined,
+        color: _batchArchiveColor(
+          context,
+          enabled: enabled,
+          hasSelection: selectedCount > 0,
+        ),
+      ),
+      onPressed: onPressed,
+    );
+  }
+}
+
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -278,6 +337,47 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  /// 批量归档：已开启的组（[_batchGlobalScope] / [_batchProjectScope]）→ 选中会话 id。
+  /// 键存在 = 该组处于批量模式（空集合 = 开启但未选）。
+  final Map<String, Set<String>> _batchSelected = <String, Set<String>>{};
+
+  /// 点标题栏归档图标：未开启 → 开启；已开启且无选中 → 退出；
+  /// 已开启且有选中 → 归档选中的会话（清空选择并退出）。
+  Future<void> _onBatchArchivePressed(String scope) async {
+    final selected = _batchSelected[scope];
+    if (selected == null) {
+      setState(() => _batchSelected[scope] = <String>{});
+      return;
+    }
+    if (selected.isEmpty) {
+      setState(() => _batchSelected.remove(scope));
+      return;
+    }
+    final running = context.read<AppState>().runningSessionIds;
+    final targets = selected.where((id) => !running.contains(id)).toList();
+    setState(() => _batchSelected.remove(scope));
+    if (targets.isEmpty) return;
+    await context.read<AppState>().setSessionsArchived(targets);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已归档 ${targets.length} 个会话')),
+    );
+  }
+
+  void _onBatchSelectToggle(String scope, String sessionId) {
+    final selected = _batchSelected[scope];
+    if (selected == null) return;
+    setState(() {
+      if (!selected.remove(sessionId)) selected.add(sessionId);
+    });
+  }
+
+  /// 离开会话工作区（切到笔记 Tab）时退出所有组的批量归档。
+  void _exitBatchArchive() {
+    if (_batchSelected.isEmpty) return;
+    _batchSelected.clear();
+  }
+
   /// Re-reads the session index from disk (picks up sessions created,
   /// deleted or archived by another app instance) and rebuilds the lists.
   Future<void> _refreshSessions() async {
@@ -318,6 +418,7 @@ class _HomePageState extends State<HomePage> {
   void _openNote(String id) {
     setState(() {
       _tab = _WorkspaceTab.note;
+      _exitBatchArchive();
       _selectedNoteId = id;
       _selectedExternalPath = null;
       _showHome = false;
@@ -347,6 +448,7 @@ class _HomePageState extends State<HomePage> {
     final target = state.externalFile ?? path;
     setState(() {
       _tab = _WorkspaceTab.note;
+      _exitBatchArchive();
       _selectedNoteId = null;
       _selectedExternalPath = target;
       _showHome = false;
@@ -406,6 +508,7 @@ class _HomePageState extends State<HomePage> {
     if (!mounted) return;
     setState(() {
       _tab = _WorkspaceTab.note;
+      _exitBatchArchive();
       _showHome = false;
     });
     final error = state.externalScan?.error;
@@ -450,7 +553,10 @@ class _HomePageState extends State<HomePage> {
         onDestinationSelected: (value) => setState(() {
           _showHome = value == 0;
           if (value == 1) _tab = _WorkspaceTab.session;
-          if (value == 2) _tab = _WorkspaceTab.note;
+          if (value == 2) {
+            _tab = _WorkspaceTab.note;
+            _exitBatchArchive();
+          }
         }),
         destinations: const [
           NavigationDestination(
@@ -619,7 +725,10 @@ class _HomePageState extends State<HomePage> {
                         toolbarActions: _sidebarToolbar(context),
                         titleMenu: _moreMenu(context),
                         tab: _tab,
-                        onTabChanged: (tab) => setState(() => _tab = tab),
+                        onTabChanged: (tab) => setState(() {
+                          _tab = tab;
+                          if (tab == _WorkspaceTab.note) _exitBatchArchive();
+                        }),
                         notes: state.notes,
                         archivedNotes: state.archivedNotes,
                         selectedNoteId: _selectedNoteId,
@@ -642,6 +751,9 @@ class _HomePageState extends State<HomePage> {
                         projects: projects,
                         selectedId: _selectedId,
                         runningIds: state.runningSessionIds,
+                        batchSelected: _batchSelected,
+                        onBatchArchivePressed: _onBatchArchivePressed,
+                        onBatchSelectToggle: _onBatchSelectToggle,
                         tagFilter: _tagFilter,
                         onTagToggle: _toggleTag,
                         searchController: _searchController,
@@ -696,7 +808,10 @@ class _HomePageState extends State<HomePage> {
                       titleMenu: _moreMenu(context),
                       compact: true,
                       tab: _tab,
-                      onTabChanged: (tab) => setState(() => _tab = tab),
+                      onTabChanged: (tab) => setState(() {
+                        _tab = tab;
+                        if (tab == _WorkspaceTab.note) _exitBatchArchive();
+                      }),
                       notes: state.notes,
                       archivedNotes: state.archivedNotes,
                       selectedNoteId: _selectedNoteId,
@@ -719,6 +834,9 @@ class _HomePageState extends State<HomePage> {
                       projects: projects,
                       selectedId: _selectedId,
                       runningIds: state.runningSessionIds,
+                      batchSelected: _batchSelected,
+                      onBatchArchivePressed: _onBatchArchivePressed,
+                      onBatchSelectToggle: _onBatchSelectToggle,
                       tagFilter: _tagFilter,
                       onTagToggle: _toggleTag,
                       searchController: _searchController,
@@ -1652,6 +1770,9 @@ class _Sidebar extends StatelessWidget {
     required this.projects,
     required this.selectedId,
     required this.runningIds,
+    required this.batchSelected,
+    required this.onBatchArchivePressed,
+    required this.onBatchSelectToggle,
     required this.onSelect,
     required this.onNewSession,
     required this.onNewProject,
@@ -1698,6 +1819,12 @@ class _Sidebar extends StatelessWidget {
 
   /// Ids of sessions whose agent turn is running (shown with a spinner).
   final Set<String> runningIds;
+
+  /// 批量归档：[scope]（[_batchGlobalScope] / [_batchProjectScope]）→ 选中的会话 id
+  ///。键存在 = 该组已开启批量归档（空集 = 未选）。
+  final Map<String, Set<String>> batchSelected;
+  final void Function(String scope) onBatchArchivePressed;
+  final void Function(String scope, String sessionId) onBatchSelectToggle;
   final void Function(String id) onSelect;
   final void Function(String? projectId) onNewSession;
   final VoidCallback onNewProject;
@@ -1941,7 +2068,17 @@ class _Sidebar extends StatelessWidget {
           tilePadding: const EdgeInsets.symmetric(horizontal: 12),
           childrenPadding: const EdgeInsets.only(left: 4),
           leading: const Icon(Icons.public_outlined, size: 20),
-          title: const Text('全局会话'),
+          title: Row(
+            children: [
+              const Expanded(child: Text('全局会话')),
+              _BatchArchiveButton(
+                key: const Key('batch-archive-global'),
+                enabled: batchSelected.containsKey(_batchGlobalScope),
+                selectedCount: batchSelected[_batchGlobalScope]?.length ?? 0,
+                onPressed: () => onBatchArchivePressed(_batchGlobalScope),
+              ),
+            ],
+          ),
           children: [
             for (final session in global)
               _SessionTile(
@@ -1955,6 +2092,10 @@ class _Sidebar extends StatelessWidget {
                         child: Icon(Icons.folder_off_outlined, size: 20),
                       )
                     : const Icon(Icons.chat_bubble_outline, size: 20),
+                batchEnabled: batchSelected.containsKey(_batchGlobalScope),
+                checked: batchSelected[_batchGlobalScope]?.contains(session.id) ?? false,
+                onCheckedChanged: () =>
+                    onBatchSelectToggle(_batchGlobalScope, session.id),
                 onTap: () => onSelect(session.id),
                 onTagToggle: onTagToggle,
               ),
@@ -2004,6 +2145,14 @@ class _Sidebar extends StatelessWidget {
             onEdit: () => onEditProject?.call(project),
             onEditTags: () => onEditProjectTags?.call(project),
             onTagToggle: onTagToggle,
+            batchEnabled:
+                batchSelected.containsKey(_batchProjectScope(project.id)),
+            batchSelectedIds: batchSelected[_batchProjectScope(project.id)] ??
+                const <String>{},
+            onBatchArchivePressed: () =>
+                onBatchArchivePressed(_batchProjectScope(project.id)),
+            onBatchSelectToggle: (sessionId) =>
+                onBatchSelectToggle(_batchProjectScope(project.id), sessionId),
             onArchive: () =>
                 context.read<AppState>().setProjectArchived(project.id, true),
             onDelete: () async {
@@ -2220,6 +2369,10 @@ class _ProjectGroup extends StatelessWidget {
     required this.onTagToggle,
     required this.onArchive,
     required this.onDelete,
+    required this.batchEnabled,
+    required this.batchSelectedIds,
+    required this.onBatchArchivePressed,
+    required this.onBatchSelectToggle,
   });
 
   final Project project;
@@ -2233,6 +2386,12 @@ class _ProjectGroup extends StatelessWidget {
   final void Function(String tag) onTagToggle;
   final VoidCallback onArchive;
   final VoidCallback onDelete;
+
+  /// 本项目的批量归档状态（只管本项目的会话）。
+  final bool batchEnabled;
+  final Set<String> batchSelectedIds;
+  final VoidCallback onBatchArchivePressed;
+  final void Function(String sessionId) onBatchSelectToggle;
 
   @override
   Widget build(BuildContext context) {
@@ -2257,6 +2416,12 @@ class _ProjectGroup extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          _BatchArchiveButton(
+            key: Key('batch-archive-project-${project.id}'),
+            enabled: batchEnabled,
+            selectedCount: batchSelectedIds.length,
+            onPressed: onBatchArchivePressed,
+          ),
           IconButton(
             tooltip: '在项目中新建会话',
             iconSize: 18,
@@ -2295,6 +2460,9 @@ class _ProjectGroup extends StatelessWidget {
             running: runningIds.contains(session.id),
             indent: 28,
             leading: const Icon(Icons.forum_outlined, size: 18),
+            batchEnabled: batchEnabled,
+            checked: batchSelectedIds.contains(session.id),
+            onCheckedChanged: () => onBatchSelectToggle(session.id),
             onTap: () => onSelect(session.id),
             onTagToggle: onTagToggle,
           ),
@@ -2318,6 +2486,9 @@ class _SessionTile extends StatelessWidget {
     required this.onTagToggle,
     this.indent = 0,
     this.running = false,
+    this.batchEnabled = false,
+    this.checked = false,
+    this.onCheckedChanged,
   });
 
   final Session session;
@@ -2333,25 +2504,53 @@ class _SessionTile extends StatelessWidget {
   /// spinning progress ring so an in-progress session is visible at a glance.
   final bool running;
 
+  /// 所属组是否已开启批量归档（true 时行首出现复选框，行点击 = 勾选）。
+  final bool batchEnabled;
+  final bool checked;
+  final VoidCallback? onCheckedChanged;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // 运行中的会话不能参与批量归档（复选框禁用，行点击也不响应）。
+    final selectable = batchEnabled && !running;
+    final leadingIcon = running
+        ? SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: theme.colorScheme.primary,
+            ),
+          )
+        : leading;
+    // 复选框固定贴左（不随全局/项目的树缩进错位），缩进留给图标与标题。
+    final rowLeading = batchEnabled
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Checkbox(
+                value: selectable && checked,
+                onChanged:
+                    selectable ? (_) => onCheckedChanged?.call() : null,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+              ),
+              SizedBox(width: indent),
+              leadingIcon,
+            ],
+          )
+        : leadingIcon;
     return ListTile(
       dense: true,
       visualDensity: VisualDensity.compact,
       selected: selected,
-      contentPadding: EdgeInsets.only(left: 16 + indent, right: 8),
+      contentPadding: batchEnabled
+          ? const EdgeInsets.only(left: 4, right: 8)
+          : EdgeInsets.only(left: 16 + indent, right: 8),
+      horizontalTitleGap: batchEnabled ? 8 : null,
       minVerticalPadding: 0,
-      leading: running
-          ? SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: theme.colorScheme.primary,
-              ),
-            )
-          : leading,
+      leading: rowLeading,
       title: Row(
         children: [
           if (session.isTaskSession) ...[
@@ -2375,13 +2574,17 @@ class _SessionTile extends StatelessWidget {
       subtitle: session.tags.isEmpty
           ? null
           : _TagBadges(tags: session.tags, onTagToggle: onTagToggle),
-      trailing: _SessionMenu(
-        session: session,
-        state: context.read<AppState>(),
-        // 第二入口：先选中会话，再请它切到资源视图。
-        onShowFiles: onTap,
-      ),
-      onTap: onTap,
+      trailing: batchEnabled
+          ? null
+          : _SessionMenu(
+              session: session,
+              state: context.read<AppState>(),
+              // 第二入口：先选中会话，再请它切到资源视图。
+              onShowFiles: onTap,
+            ),
+      onTap: batchEnabled
+          ? (selectable ? () => onCheckedChanged?.call() : null)
+          : onTap,
     );
   }
 }

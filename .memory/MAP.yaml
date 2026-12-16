@@ -5,12 +5,12 @@
 #
 # 生成方式: dart run tool/gen_memory_index.dart
 meta:
-  generated_at: "2026-12-15 16:50"
-  git_sha: "8eb469e"
+  generated_at: "2026-12-16 12:53"
+  git_sha: "71b6833"
   generator: "tool/gen_memory_index.dart"
   module_count: 15
   file_count: 169
-  line_count: 55118
+  line_count: 55372
 
 modules:
   - id: "agent"
@@ -466,18 +466,18 @@ modules:
         symbols: ["SessionOps"]
   - id: "state"
     path: "lib/state"
-    lines: 1668
+    lines: 1687
     deps: ["agent", "agent.tools", "core", "data", "llm", "models", "pkg.llm_api", "session"]
     files:
       - path: "lib/state/app_state.dart"
-        lines: 1565
+        lines: 1584
         symbols: ["AppState"]
       - path: "lib/state/approval_center.dart"
         lines: 103
         symbols: ["ApprovalRequest", "ApprovalCenter"]
   - id: "ui.pages"
     path: "lib/ui/pages"
-    lines: 16565
+    lines: 16768
     deps: ["agent", "agent.tools", "app", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.theme", "ui.widgets", "util"]
     files:
       - path: "lib/ui/pages/archive_page.dart"
@@ -496,7 +496,7 @@ modules:
         lines: 219
         symbols: ["showFontTestDialog", "FontTestPanel"]
       - path: "lib/ui/pages/home_page.dart"
-        lines: 4212
+        lines: 4415
         symbols: ["HomePage", "SessionChatPanel"]
       - path: "lib/ui/pages/notes_panel.dart"
         lines: 1174
@@ -548,7 +548,7 @@ modules:
         symbols: ["AppTheme"]
   - id: "ui.widgets"
     path: "lib/ui/widgets"
-    lines: 9618
+    lines: 9650
     deps: ["agent", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.pages", "ui.theme", "util"]
     files:
       - path: "lib/ui/widgets/brand_mark.dart"
@@ -604,7 +604,7 @@ modules:
         doc: "会话内的扩展可见性："
         symbols: ["SessionExtensionEntry", "SessionExtensionsPill", "SessionExtensionsNotice"]
       - path: "lib/ui/widgets/session_files_view.dart"
-        lines: 2069
+        lines: 2101
         symbols: ["FilesViewMode", "SessionFilesView"]
       - path: "lib/ui/widgets/session_info_dialog.dart"
         lines: 264
@@ -807,8 +807,8 @@ tests:
     lines: 227
     cases: 2
   - path: "test/session_files_view_test.dart"
-    lines: 869
-    cases: 24
+    lines: 941
+    cases: 25
   - path: "test/session_ops_test.dart"
     lines: 93
     cases: 7
@@ -830,6 +830,9 @@ tests:
   - path: "test/shell_policy_test.dart"
     lines: 173
     cases: 17
+  - path: "test/sidebar_batch_archive_test.dart"
+    lines: 183
+    cases: 3
   - path: "test/sidebar_filter_test.dart"
     lines: 180
     cases: 16

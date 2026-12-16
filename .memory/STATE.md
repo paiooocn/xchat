@@ -1,5 +1,50 @@
 # STATE — 进度交接
 
+## 2026-12-10 · 侧栏批量归档（全局会话 / 各项目组独立）
+
+**需求**（用户）：「全局会话」标题栏与「项目」标题栏加批量归档图标；点击后组内会话行左侧出现复选框
+（不随树缩进）；勾选后再次点击图标即归档选中会话；图标颜色区分状态
+（灰=未开启 / 深蓝=开启未选 / 深红=开启已选）。**拍板**：全局按钮只管全局会话、每个项目按钮只管
+目标项目的会话；**运行中的会话不能勾选**；图标用 `Icons.archive_outlined`，颜色由我推荐
+（浅色 蓝 `#1565C0` / 红 `#C62828`，深色 `#90CAF9` / `#EF9A9A`，未开启用 `onSurfaceVariant`）；
+未勾选时点图标=退出；无确认弹窗；筛选变化保留已选；切到笔记 Tab 退出所有组。
+
+**做了什么**
+
+- `lib/state/app_state.dart`：新增 `setSessionsArchived(ids, {archived = true})` —— 逐条写盘后
+  **只刷新一次**列表（`refreshArchived` → `refreshSessions`）。
+- `lib/ui/pages/home_page.dart`：
+  - 顶层 `_batchGlobalScope` / `_batchProjectScope(projectId)`、`_batchArchiveColor()`、
+    `_BatchArchiveButton`（键 `batch-archive-global` / `batch-archive-project-<id>`，tooltip 带操作与数量）。
+  - `_HomePageState` 增 `Map<String, Set<String>> _batchSelected`（键存在=该组开启批量模式，空集=未选）
+    + `_onBatchArchivePressed`（开/执行/退出；执行时跳过 running）+ `_onBatchSelectToggle` + `_exitBatchArchive`
+    （切到笔记 Tab 的所有入口与 `onTabChanged` 都调用）。
+  - `_Sidebar` 透传 `batchSelected` / `onBatchArchivePressed` / `onBatchSelectToggle`；全局段
+    `ExpansionTile.title` 改成 Row（标题 + 按钮）。
+  - `_ProjectGroup` trailing 在 `+` 左侧加按钮；透传 batch 参数给 `_SessionTile`。
+  - `_SessionTile` 增 `batchEnabled/checked/onCheckedChanged`：批量模式下 `contentPadding.left = 4`（复选框
+    **固定贴左**，缩进放到复选框后面的 `SizedBox(width: indent)`）、`leading` = Row(Checkbox + 缩进 + 图标)、
+    隐藏行尾 `_SessionMenu`、行点击=勾选；**running 时复选框禁用且行点击不响应**。
+- 测试：新增 `test/sidebar_batch_archive_test.dart`（3 例：全局三态+归档选中项；项目按钮只影响本项目；
+  未勾选再点=退出）。`FEATURES.md` §1.6 补一句。
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test
+flutter test --no-pub test/sidebar_batch_archive_test.dart
+dart run tool/gen_memory_index.dart     # 新增一个测试文件，刷新 MAP.yaml
+```
+
+**下一步 / 遗留**
+
+- 三态颜色是**固定色**（需求明确要求，属「只用 colorScheme 派生色」惯例的例外）；
+- 运行中会话的禁用逻辑没有 widget 用例（`runningSessionIds` 由 controller 推导，测试不便注入）；
+- **版号 / 提交**：`dist/bump_version.sh -m 0.10.5 -c` → **0.10.5+1**；已提交
+  `feat(sidebar): v0.10.5 — 侧栏批量归档（全局会话 / 各项目组独立）`，**按要求未打标签、未推送**。
+
+---
+
 ## 2026-12-10 · 资源查看器修订：代码类文件按项目配置显隐（默认不看）+ 会话主视窗资源边栏
 
 **需求**（用户）

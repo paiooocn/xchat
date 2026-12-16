@@ -1157,6 +1157,25 @@ class AppState extends ChangeNotifier {
     await refreshSessions();
   }
 
+  /// Archives (or restores) several sessions at once, refreshing the lists once.
+  Future<void> setSessionsArchived(
+    Iterable<String> ids, {
+    bool archived = true,
+  }) async {
+    final targets = ids.toSet().toList();
+    if (targets.isEmpty) return;
+    final now = DateTime.now();
+    for (final id in targets) {
+      final session = await loadFullSession(id);
+      session.archivedAt = archived ? now : null;
+      await sessionRepository.write(session);
+      _sessionCache[id] = session;
+    }
+    // Refresh the archived list first so the cache entries survive pruning.
+    await refreshArchived();
+    await refreshSessions();
+  }
+
   /// Generates and persists an LLM-derived title from the session's first turn.
   ///
   /// [byAppModel] selects the caller: the automatic naming at the first turn

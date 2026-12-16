@@ -9,7 +9,7 @@ const String kWorkspaceRootPrefix = '工作空间根目录';
 
 /// Separator placed between the prompt sections of a composed system prompt
 /// (会话提示词 / 项目提示词 / 新增提示词).
-const String kPromptSectionSeparator = '\n---\n';
+const String kPromptSectionSeparator = '\n\n---\n\n';
 
 /// Prepends a `工作空间根目录: <sandbox>` line holding the session's absolute
 /// sandbox path to [systemPrompt].
