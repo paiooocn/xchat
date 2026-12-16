@@ -28,8 +28,9 @@
 
 **改了哪些文件**：`lib/models/http_api_doc_import.dart`、`lib/ui/pages/extensions_page.dart`、
 `test/http_api_doc_import_test.dart`、`test/extensions_page_test.dart`、`FEATURES.md`（§7 扩展应用行）、
-`.memory/{STATE,MAP}`；版号 **0.10.6+1**（`dist/bump_version.sh -m 0.10.6 -c`），已提交，
-按用户要求**未打标签、未推送**。
+`.memory/{STATE,MAP}`；版号 **0.10.6+1**（`dist/bump_version.sh -m 0.10.6 -c`），已提交
+`feat(extensions): v0.10.6 — 扩展应用页提供给 Agent 的 HTTP 接口接入文档编写提示词（可查看/复制）`
+（`0920f48`），打 annotated tag **`v0.10.6`** 并推送 `origin main` + tag。
 
 **怎么验证**
 
