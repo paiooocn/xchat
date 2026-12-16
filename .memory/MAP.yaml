@@ -5,12 +5,12 @@
 #
 # 生成方式: dart run tool/gen_memory_index.dart
 meta:
-  generated_at: "2026-12-16 12:53"
-  git_sha: "71b6833"
+  generated_at: "2026-12-16 15:40"
+  git_sha: "4d8cbd1"
   generator: "tool/gen_memory_index.dart"
   module_count: 15
   file_count: 169
-  line_count: 55372
+  line_count: 55517
 
 modules:
   - id: "agent"
@@ -227,7 +227,7 @@ modules:
         lines: 77
   - id: "models"
     path: "lib/models"
-    lines: 7661
+    lines: 7720
     deps: ["core"]
     files:
       - path: "lib/models/agent_mode.dart"
@@ -263,7 +263,7 @@ modules:
         lines: 266
         symbols: ["UrlMatcher", "ExtractScript"]
       - path: "lib/models/http_api_doc_import.dart"
-        lines: 466
+        lines: 525
         doc: "**从接入文档创建 HTTP API 封装**（纯逻辑）。"
         symbols: ["HttpDocSecret", "HttpApiDocImport", "parseHttpApiDoc"]
       - path: "lib/models/mcp_config_import.dart"
@@ -477,7 +477,7 @@ modules:
         symbols: ["ApprovalRequest", "ApprovalCenter"]
   - id: "ui.pages"
     path: "lib/ui/pages"
-    lines: 16768
+    lines: 16854
     deps: ["agent", "agent.tools", "app", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.theme", "ui.widgets", "util"]
     files:
       - path: "lib/ui/pages/archive_page.dart"
@@ -490,8 +490,8 @@ modules:
         lines: 431
         symbols: ["ExpertisePage", "ExpertiseEditPage"]
       - path: "lib/ui/pages/extensions_page.dart"
-        lines: 3645
-        symbols: ["ExtensionsPage", "ExtensionDetailView", "ExtensionDetailPage", "ExtensionEditorPage"]
+        lines: 3731
+        symbols: ["ExtensionsPage", "ExtensionDetailView", "ExtensionDetailPage", "ExtensionEditorPage", "showHttpApiDocAgentPromptDialog"]
       - path: "lib/ui/pages/font_test_page.dart"
         lines: 219
         symbols: ["showFontTestDialog", "FontTestPanel"]
@@ -681,8 +681,8 @@ tests:
     lines: 766
     cases: 23
   - path: "test/extensions_page_test.dart"
-    lines: 486
-    cases: 7
+    lines: 541
+    cases: 9
   - path: "test/external_doc_test.dart"
     lines: 264
     cases: 19
@@ -705,8 +705,8 @@ tests:
     lines: 215
     cases: 5
   - path: "test/http_api_doc_import_test.dart"
-    lines: 191
-    cases: 8
+    lines: 232
+    cases: 9
   - path: "test/index_repository_test.dart"
     lines: 68
     cases: 3

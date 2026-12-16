@@ -464,3 +464,61 @@ String _descOfExample(Object? value) {
   }
   return '';
 }
+
+// ---------------------------------------------------------------- 给 Agent 的编写提示词
+
+/// 提示词里的完整样例文档：与 [parseHttpApiDoc] 的启发式规则一一对应
+/// （测试会真的解析它，保证「照着提示词写出来的文档」能被一次解析成功）。
+const String kHttpApiDocAgentPromptExample = '''
+「示例条目服务」是一个演示用的 HTTP 接口服务。
+
+应用地址：https://demo.example.com/
+API Key：REPLACE_WITH_YOUR_API_KEY
+鉴权：所有请求带请求头 X-API-Key: REPLACE_WITH_YOUR_API_KEY
+
+典型流程：先看条目列表确认数据，再按标识取详情；新增条目时在请求体里给出标题、正文与是否发布；删除条目不可恢复，调用前先跟用户确认。
+
+接口列表：
+- 条目列表：GET /v1/items
+- 分页查询条目：GET /v1/items?page={page}&size={size}
+- 条目详情：GET /v1/items/{slug}
+- 新增条目：POST /v1/items
+  body: {"title": "<标题>", "content": "<正文>", "published": true}
+- 删除条目：DELETE /v1/items/{slug}
+''';
+
+/// 给 Agent 的提示词：让它按「扩展应用 → 导入 ▾ → 从接口文档创建」能直接解析的
+/// 格式，写出一份「给 Agent 的 HTTP 接口接入文档」（扩展页可查看 / 复制）。
+const String kHttpApiDocAgentPrompt = '''
+你是一名 HTTP 接口接入文档编写助手。请根据我提供的服务与接口资料，写一份「给 Agent 的 HTTP 接口接入文档」。
+这份文档随后会被粘贴进 XChat（扩展应用 → 导入 ▾ → 从接口文档创建）自动生成 HTTP API 封装，所以请严格按下面的格式写。
+
+【输出要求】
+1. 只输出文档正文（纯文本），不要寒暄、不要解释、不要用代码围栏包起来。
+2. 文档只包含这几部分，且按此顺序：名称 / 应用地址 / API Key / 鉴权 / 典型流程 / 接口列表。
+3. 不要写「注意：」「说明：」开头的段落（解析器不收录，还会截断「典型流程」段）。
+
+【格式约定】
+- 名称：用中文引号括起来，最多 24 个字，例如「问卷web」；全文只出现一次这个引号名称。
+- 应用地址：单独一行，写成 `应用地址：https://host/`（只写协议 + 域名 + 端口，不带路径）。
+- API Key：单独一行，写成 `API Key：<真实 Key>`；不掌握 Key 时写 `API Key：REPLACE_WITH_YOUR_API_KEY`（至少 8 位字母/数字/下划线），并提醒我替换。密钥只会被提取进本机保管库，不会写进扩展定义。
+- 鉴权：单独一行，写成 `鉴权：所有请求带请求头 X-API-Key: <Key>`；用 Bearer 就写 `鉴权：所有请求带请求头 Authorization: Bearer <Key>`。不要把 Key 拼进 URL 查询串。
+- 典型流程：一行 `典型流程：…` 开头，后面同一段（中间不要空行，总长不超过 500 字）写清调用顺序与要点；这段会作为「使用说明」随每个工具发给模型。这一段里不要出现 `GET /path` 这种端点写法（会被误当成接口），用文字描述步骤。
+- 接口列表：每个接口单独一行，格式为 `- <中文说明>：<METHOD> <路径或 URL>`：
+  · METHOD 只能是 GET / POST / PUT / PATCH / DELETE / HEAD；
+  · 说明写在 METHOD 前面（方法之后不要再写说明）；
+  · 与应用地址同源的接口写相对路径（如 `/admin/api/questionnaires`），跨域接口写完整 URL；
+  · 路径参数、查询参数用 `{name}` 占位：`GET /v1/items/{slug}`、`GET /v1/items?page={page}&size={size}`；占位名只能是字母、数字、下划线；
+  · 需要请求体的接口（POST / PUT / PATCH），在接口行下面缩进两格写一行 `body: {…}` 合法 JSON 示例：键名即参数名，值的类型决定参数类型（字符串 / 整数 / 小数 / true、false），字符串里的说明写在尖括号里（如 `"content": "<整份 md>"`）。示例里不要写注释、不要写省略号；
+  · 只列真实存在的接口，一个接口一行，每个接口最多一行 body。
+
+【文档示例】
+$kHttpApiDocAgentPromptExample
+
+【交付前自查】
+- 有名称（中文引号）、应用地址、API Key、鉴权、典型流程、接口列表共 6 项；
+- 每个接口都形如 `- 说明：METHOD /path`，METHOD 与路径之间只有一个空格；
+- `{param}` 占位都写在路径或查询串里，没有写进 body；
+- body 示例能通过 JSON 解析；
+- 除了 API Key 本身，文档里没有别的敏感信息，也没有把 Key 写进 URL。
+''';

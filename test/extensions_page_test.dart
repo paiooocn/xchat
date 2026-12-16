@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +14,7 @@ import 'package:xchat/data/project_repository.dart';
 import 'package:xchat/data/session_repository.dart';
 import 'package:xchat/data/template_repository.dart';
 import 'package:xchat/models/extension_app.dart';
+import 'package:xchat/models/http_api_doc_import.dart';
 import 'package:xchat/state/app_state.dart';
 import 'package:xchat/ui/pages/extensions_page.dart';
 
@@ -308,6 +310,59 @@ void main() {
     expect(appsText.contains(_secret), isFalse);
     expect(appsText.contains(r'${QUA_API_KEY}'), isTrue);
     expect(appsText.contains('"method": "POST"'), isTrue);
+  });
+
+  testWidgets('给 Agent 的接入文档编写提示词：可查看 / 复制', (tester) async {
+    String? copied;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    late AppState state;
+    await tester.runAsync(() async {
+      state = await buildState();
+    });
+    await pageWith(tester, state);
+
+    await tester.tap(find.byKey(const Key('extension-http-doc-prompt')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('http-doc-prompt-dialog')), findsOneWidget);
+    final body = tester.widget<SelectableText>(find.byKey(const Key('http-doc-prompt-text')));
+    expect(body.data, kHttpApiDocAgentPrompt);
+    expect(body.data, contains('应用地址：'));
+
+    await tester.tap(find.byKey(const Key('http-doc-prompt-copy')));
+    await tester.pumpAndSettle();
+    expect(copied, kHttpApiDocAgentPrompt);
+    expect(find.byKey(const Key('http-doc-prompt-dialog')), findsNothing);
+    expect(find.text('已复制接口接入文档编写提示词'), findsOneWidget);
+  });
+
+  testWidgets('从接口文档创建弹窗里也能打开编写提示词', (tester) async {
+    late AppState state;
+    await tester.runAsync(() async {
+      state = await buildState();
+    });
+    await pageWith(tester, state);
+
+    await tester.tap(find.byKey(const Key('extension-import-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('从接口文档创建（HTTP API 封装）'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('http-doc-dialog')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('http-doc-prompt-open')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('http-doc-prompt-dialog')), findsOneWidget);
+    expect(find.byKey(const Key('http-doc-prompt-text')), findsOneWidget);
   });
 
   testWidgets('HTTP API 编辑器：从接口文档一键填充后不报错（无 ListTile 断言 / 无 RenderFlex 溢出）', (tester) async {

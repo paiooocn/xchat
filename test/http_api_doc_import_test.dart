@@ -187,4 +187,45 @@ API Key：demo-key-0123456789abcdef
       expect(doc.tools.single.urlTemplate, '/list');
     });
   });
+
+  group('给 Agent 的编写提示词', () {
+    test('提示词内嵌的示例文档能被一次解析成功（提示词与解析规则一致）', () {
+      expect(kHttpApiDocAgentPrompt, contains(kHttpApiDocAgentPromptExample));
+      final doc = parseHttpApiDoc(kHttpApiDocAgentPromptExample);
+      expect(doc.ok, isTrue, reason: doc.error);
+      expect(doc.name, '示例条目服务');
+      expect(doc.baseUrl, 'https://demo.example.com/');
+      expect(doc.headers, <String, String>{'X-API-Key': r'${DEMO_API_KEY}'});
+      expect(doc.slots.single.name, 'DEMO_API_KEY');
+      expect(doc.guide, startsWith('典型流程：'));
+      expect(doc.tools, hasLength(5));
+      // 典型流程段里不写端点 ⇒ 不会被误当成接口（否则会多出/串到别的说明）。
+      expect(
+        doc.tools.map((tool) => '${tool.httpMethod} ${tool.urlTemplate}').toList(),
+        <String>[
+          'GET /v1/items',
+          'GET /v1/items?page={page}&size={size}',
+          'GET /v1/items/{slug}',
+          'POST /v1/items',
+          'DELETE /v1/items/{slug}',
+        ],
+      );
+      final detail = doc.tools.firstWhere(
+        (tool) => tool.httpMethod == 'GET' && tool.urlTemplate == '/v1/items/{slug}',
+      );
+      expect(detail.description, '条目详情');
+      expect(detail.params.map((p) => p.name), <String>['slug']);
+      expect(detail.params.single.location, kHttpParamPath);
+      final create = doc.tools.firstWhere((tool) => tool.httpMethod == 'POST');
+      expect(
+        create.params.map((p) => '${p.name}:${p.location}:${p.type}').toList(),
+        <String>[
+          'title:body:string',
+          'content:body:string',
+          'published:body:boolean',
+        ],
+      );
+      expect(create.params.first.description, '标题');
+    });
+  });
 }

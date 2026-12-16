@@ -1,5 +1,55 @@
 # STATE — 进度交接
 
+## 2026-12-10 · 扩展应用页：给 Agent 的 HTTP 接口接入文档「编写提示词」（可查看 / 复制）
+
+**需求**（用户）：「在『扩展应用』页面提供一份供 agent 使用的编写接入 http_api 的提示词，可查看 / 复制」。
+
+**做了什么**
+
+- `lib/models/http_api_doc_import.dart` 新增两个常量（文案唯一出处）：
+  - `kHttpApiDocAgentPrompt`：给 Agent 的提示词 —— 输出要求（只输出文档正文）、格式约定
+    （名称用中文引号 / `应用地址：` / `API Key：` / `鉴权：` Header 模板 / `典型流程：` 单段 ≤500 字
+    且**不写 `GET /path` 端点** / 接口列表 `- 说明：METHOD /path`、`{param}` 占位、`body: {…}` JSON
+    示例与 `<说明>` 约定）、文档示例、交付前自查。与 `parseHttpApiDoc` 的启发式规则逐条对齐
+    （含「不要写『注意：』『说明：』开头段落，会截断典型流程」「占位只写在路径/查询串」）。
+  - `kHttpApiDocAgentPromptExample`：提示词内嵌的完整样例文档（测试会真的解析它）。
+- `lib/ui/pages/extensions_page.dart` 新增 `showHttpApiDocAgentPromptDialog(context)`：AlertDialog
+  （键 `http-doc-prompt-dialog`）标题「给 Agent 的接口接入文档编写提示词」+ 用法说明 + 等宽
+  `SelectableText`（`http-doc-prompt-text`，最大高 420 可滚；**直接显示提示词原文**，含示例文档）
+  + 「复制提示词」（`http-doc-prompt-copy`，写剪贴板后 SnackBar）/「关闭」（`http-doc-prompt-close`）。
+  两个入口：①扩展页 `AppBar` 新增 `Icons.article_outlined` 图标按钮（`extension-http-doc-prompt`，
+  排在「导入」菜单左侧）；②「从接口文档创建」弹窗里「解析文档」右侧
+  `TextButton`（`http-doc-prompt-open`「查看给 Agent 的编写提示词」）。
+- 测试：`test/http_api_doc_import_test.dart` 新增「给 Agent 的编写提示词」组（提示词含示例文档；
+  `parseHttpApiDoc(kHttpApiDocAgentPromptExample)` 成功：名称/地址/`${DEMO_API_KEY}` 槽位、
+  5 个接口且 method+模板逐个对齐、`条目详情` 的 `slug` path 参数、POST body 三个参数的类型与
+  「标题」说明）；`test/extensions_page_test.dart` 新增 2 例（顶栏按钮 → 弹窗显示 `kHttpApiDocAgentPrompt`
+  → 复制写剪贴板 + 关窗 + SnackBar；导入弹窗里的入口也能打开同一弹窗）。
+
+**改了哪些文件**：`lib/models/http_api_doc_import.dart`、`lib/ui/pages/extensions_page.dart`、
+`test/http_api_doc_import_test.dart`、`test/extensions_page_test.dart`、`FEATURES.md`（§7 扩展应用行）、
+`.memory/{STATE,MAP}`；版号 **0.10.6+1**（`dist/bump_version.sh -m 0.10.6 -c`），已提交，
+按用户要求**未打标签、未推送**。
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test
+flutter test --no-pub test/http_api_doc_import_test.dart test/extensions_page_test.dart
+dart run tool/gen_memory_index.dart     # 新增两个顶层常量，刷新 MAP.yaml
+```
+
+真机：☰ 更多 → 扩展应用 → 顶栏文档图标 → 看到提示词并点「复制提示词」→ 贴给任一会话的 Agent →
+把 Agent 输出的文档贴进「导入 ▾ → 从接口文档创建」应能一次解析出接口。
+
+**下一步 / 遗留**
+
+- 提示词是**静态常量**（不含「你的接口资料」以外的占位参数）；要按服务定制可在会话里补充一句说明。
+- 复制只做剪贴板；没有「另存为 .md 文件」入口（如需走 `FilePicker.saveFile` 参照 `_export`）。
+- 未跑 analyze/test（按 Harness 约定不代跑）；上面命令需你本机执行。
+
+---
+
 ## 2026-12-10 · 侧栏批量归档（全局会话 / 各项目组独立）
 
 **需求**（用户）：「全局会话」标题栏与「项目」标题栏加批量归档图标；点击后组内会话行左侧出现复选框

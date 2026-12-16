@@ -205,6 +205,12 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
         appBar: AppBar(
           title: const Text('扩展应用'),
           actions: [
+            IconButton(
+              key: const Key('extension-http-doc-prompt'),
+              tooltip: '给 Agent 的接口接入文档编写提示词',
+              icon: const Icon(Icons.article_outlined),
+              onPressed: () => showHttpApiDocAgentPromptDialog(context),
+            ),
             PopupMenuButton<String>(
               key: const Key('extension-import-menu'),
               tooltip: '导入',
@@ -3449,6 +3455,80 @@ class _McpImportDialogState extends State<_McpImportDialog> {
 
 // ---------------------------------------------------------------- 接口文档导入
 
+/// 「给 Agent 的接口接入文档编写提示词」弹窗（可查看 / 复制）。
+///
+/// 两个入口共用：扩展页顶栏的图标按钮，以及「从接口文档创建」弹窗里的
+/// 「查看给 Agent 的编写提示词」。文案来自 [kHttpApiDocAgentPrompt]。
+Future<void> showHttpApiDocAgentPromptDialog(BuildContext context) async {
+  final copied = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      final scheme = Theme.of(dialogContext).colorScheme;
+      return AlertDialog(
+        key: const Key('http-doc-prompt-dialog'),
+        title: const Text('给 Agent 的接口接入文档编写提示词'),
+        content: SizedBox(
+          width: 680,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '把这段提示词发给 Agent（例如本应用的会话），让它按格式写出接口接入文档；'
+                '再把 Agent 输出的文档贴进「导入 ▾ → 从接口文档创建」。',
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 420),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLow,
+                    border: Border.all(color: scheme.outlineVariant),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      kHttpApiDocAgentPrompt,
+                      key: const Key('http-doc-prompt-text'),
+                      style: TextStyle(
+                        fontFamily: AppFonts.mono,
+                        fontFamilyFallback: AppFonts.monoFallback,
+                        fontSize: 11.5,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('http-doc-prompt-copy'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('复制提示词'),
+          ),
+          FilledButton(
+            key: const Key('http-doc-prompt-close'),
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('关闭'),
+          ),
+        ],
+      );
+    },
+  );
+  if (copied != true || !context.mounted) return;
+  await Clipboard.setData(const ClipboardData(text: kHttpApiDocAgentPrompt));
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(const SnackBar(content: Text('已复制接口接入文档编写提示词')));
+}
+
 /// 从「给 Agent 的接口接入文档」解析并预览，返回解析结果（`null` = 取消）。
 ///
 /// 两个入口共用：扩展页「导入 ▾ → 从接口文档创建」，以及 HTTP API 封装编辑器的
@@ -3529,6 +3609,12 @@ class _HttpDocImportDialogState extends State<_HttpDocImportDialog> {
                     key: const Key('http-doc-parse'),
                     onPressed: _parse,
                     child: const Text('解析文档'),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton(
+                    key: const Key('http-doc-prompt-open'),
+                    onPressed: () => showHttpApiDocAgentPromptDialog(context),
+                    child: const Text('查看给 Agent 的编写提示词'),
                   ),
                 ],
               ),
