@@ -1,5 +1,80 @@
 # STATE — 进度交接
 
+## 2026-12-10 · 扩展应用工具只能从会话页选（移出模板页 / 设置页的选择区）
+
+- **规则**：扩展应用（外部 API / MCP）提供的工具**只**从会话页「扩展应用」胶囊或
+  「更多操作 → 扩展应用工具」里选；模板页、模板向导、设置页「首页专长会话工具」
+  的工具选择区**只列内置工具**（`BuiltinTools.descriptions`）。
+- 改了什么：
+  - `lib/ui/pages/templates_page.dart`：删掉「扩展应用工具」分组与 `_extensionToolNames`。
+  - `lib/ui/pages/template_wizard_page.dart`：同上（`_buildParams` 里的扩展工具组 + helper）。
+  - `lib/ui/pages/settings_page.dart`：`_expertiseToolsPicker` 的候选改为
+    `BuiltinTools.descriptions`（引入 `agent/tools/builtin_tools.dart`）。
+  - `lib/ui/pages/home_page.dart`：`_startSession` 的 `tools:` 再按
+    `BuiltinTools.descriptions.containsKey` 过滤一遍（即使 config 被人手改了带扩展名，
+    首页会话也不带上扩展工具）。
+  - `lib/state/app_state.dart`：`agentToolCatalog` 注释更新（现仅目录查询用，
+    模板/向导/设置页不再用它）。`extension_hub` 的会话级入口不变。
+  - `FEATURES.md`（设置页行加「只列内置工具」）。
+- **怎么验证**：`flutter analyze --no-pub lib test`；`flutter test --no-pub
+  test/extensions_page_test.dart test/home_quick_config_test.dart`；
+  真机：有已启用扩展应用工具时，模板编辑页 / 模板向导 / 设置页都只看到 17 个内置工具；
+  会话页「扩展应用」与「更多操作 → 扩展应用工具」仍能勾选扩展工具。
+- **遗留**：旧模板里已勾过的扩展工具名保留在模板 `<tools>`（不主动清理，向导里看不到）。
+
+## 2026-12-10 · v0.10.8：移动端顶栏「资源」入口 + 首页专长会话工具可配
+
+- 版号 `dist/bump_version.sh -m 0.10.8 -c` → **0.10.8+1**（`pubspec.yaml` + `lib/core/app_version.dart`）。
+- **移动端会话页顶栏**（`lib/ui/pages/home_page.dart`）：
+  - `_MobileChatPageState` 的 AppBar `actions` = `[i 图标, _FilesPill]`（资源胶囊移到
+    「i」右侧；用 `ListenableBuilder(listenable: controller)` 让计数随
+    `controller.producedFileCount` 刷新；`onTap: controller.requestFilesView` 走既有
+    一次性请求机制切到资源视图）。
+  - `_Header` 新增 `showTitleRow`（默认 true）：`SessionChatPanel` 传
+    `showTitleRow: !widget.mobileLayout` —— 移动端「i」展开的信息区**不再显示会话标题
+    与资源胶囊**（标题在 AppBar 上），桌面端不变。
+- **首页专长会话搭配工具可配**：
+  - `lib/models/app_config.dart`：新增 `kDefaultExpertiseTools`（read_file / write_file /
+    edit_file / glob / mv_file / grep_file / http_fetch / datetime / attach_image /
+    web_search）+ `AppConfig.expertiseTools`（JSON `expertise_tools`，缺键默认该 10 个；
+    空列表 = 不带工具，与 `defaultTools`（向导默认，仍为空）分开）。
+  - `lib/ui/pages/home_page.dart` `_startSession`：`tools:` 改读
+    `state.config.expertiseTools`（原来读 `config.defaultTools`）。
+  - `lib/ui/pages/settings_page.dart`：新增「首页专长会话工具」段
+    （`_expertiseToolsPicker`，`FilterChip` 列表取自 `state.agentToolCatalog`（含扩展工具），
+    键 `expertise-tool-<name>`，点选即 `state.saveConfig()`）。
+- 文档：`FEATURES.md`（首页快捷配置 / 移动端 / config 字段表 / 设置页 四处）。
+- **怎么验证**：`flutter analyze --no-pub lib test`；`flutter test --no-pub
+  test/home_quick_config_test.dart test/session_files_view_test.dart
+  test/app_version_test.dart test/compress_test.dart`；`dart run tool/gen_memory_index.dart`
+  （新增 `kDefaultExpertiseTools` / `expertiseTools` 等符号）；真机：窄屏会话页顶栏
+  「i」右侧出现「资源 n」，点开信息区无会话标题；设置页改「首页专长会话工具」后
+  首页选专长发送，会话 XML 的 `<tools>` 为改后的列表。
+- **下一步 / 遗留**：未跑 analyze/test（按约定）；`_FilesPill` 在移动端仍显示「资源」
+  文案 + 计数（未改成纯图标）；移动端点资源胶囊不会在已是资源视图时切回对话。
+- **追加**：`lib/agent/mcp/extension_hub.dart` `_downloadResponseImages` 里
+  `bytes == null || bytes.isEmpty` 的 `bytes == null` 恒为 false（两分支都已赋值）→
+  改为 `if (bytes.isEmpty)`，消掉 `unnecessary_null_comparison` 警告。
+
+## 2026-12-10 · 修：CI build-windows 的 Install uv 步骤用错脚本（Linux/macOS 的 install.sh）
+
+- **根因**：`.github/workflows/build-windows.yml` 的 `Install uv` 抄了 linux-deb 的
+  `curl -LsSf https://astral.sh/uv/install.sh | sh`，而该脚本在 Windows 解包用 `unzip`，
+  Git for Windows 的 bash 里没有 `unzip` → `sh: line 2056: unzip: command not found`。
+- **改法**：只改 `build-windows.yml` 的该步骤（`shell: bash` 保留，后面
+  `bash tool/fetch_python.sh` 需要）：
+  `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+  + 仍然 `echo "$HOME/.local/bin" >> "$GITHUB_PATH"`（install.ps1 默认装到
+  `%USERPROFILE%\.local\bin`，与 bash 的 `$HOME/.local/bin` 同一目录）。
+  `build-linux-deb.yml` 的 install.sh 不动。
+- **改了哪些文件**：`.github/workflows/build-windows.yml`、`.memory/STATE.md`。
+- **怎么验证**：只能等 CI 跑 `Build Windows`（tag / workflow_dispatch）；
+  本地可先 `bash -n`（YAML 里的 run 块）确认缩进。下个 tag 时留意
+  `Fetch bundled Python 3.12` 步骤应打印 `==> uv: uv x.y.z`。
+- **下一步 / 遗留**：无；若 astral 的 install.ps1 未来要求 PS7，可改用
+  `shell: pwsh` 跑 `irm … | iex` 并把 `$env:USERPROFILE\.local\bin` 写进
+  `$env:GITHUB_PATH`。
+
 ## 2026-12-10 · 给 Agent 的接口文档编写提示词：区分扩展级「使用说明」与工具级「说明」
 
 - `lib/models/http_api_doc_import.dart` 的 `kHttpApiDocAgentPrompt`：

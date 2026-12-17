@@ -56,6 +56,24 @@ const kDefaultContinuePrompt =
     '本轮对话已累计调用工具 {n} 次，若任务已完成请直接输出最终答复，不要再调用工具；'
     '若任务仍需继续，请发起对话继续调用工具。';
 
+/// 首页用 AI专长开启的会话默认搭配的工具（设置页「首页专长会话工具」可改）。
+///
+/// 与 [AppConfig.defaultTools]（新建会话向导用的默认工具集，默认为空）分开：
+/// 首页的「发送即建会话」走专长提示词，没有逐项勾工具的机会，需要一份
+/// 开箱即用的工具搭配。
+const List<String> kDefaultExpertiseTools = <String>[
+  'read_file',
+  'write_file',
+  'edit_file',
+  'glob',
+  'mv_file',
+  'grep_file',
+  'http_fetch',
+  'datetime',
+  'attach_image',
+  'web_search',
+];
+
 /// What happens when a session hits its tool-call budget.
 enum ContinueMode {
   /// Ask the model to decide (append a user-side message).
@@ -110,6 +128,7 @@ class AppConfig {
     this.continueMode = ContinueMode.model,
     this.defaultToolCallsLimit = 20,
     List<String>? defaultTools,
+    List<String>? expertiseTools,
     this.continuePrompt = kDefaultContinuePrompt,
     this.maxToolCallsPerTurn = 0,
     this.maxAttachmentBytes = kDefaultMaxAttachmentBytes,
@@ -134,6 +153,7 @@ class AppConfig {
   })  : providers = providers ?? defaultProviders(),
         defaultParams = defaultParams ?? SessionParams(),
         defaultTools = defaultTools ?? <String>[],
+        expertiseTools = expertiseTools ?? List<String>.of(kDefaultExpertiseTools),
         searchEngines = searchEngines ?? SearchEngineConfig.defaults(),
         proxy = proxy ?? ProxyConfig(),
         toolApprovals = toolApprovals ?? defaultToolApprovals(),
@@ -161,6 +181,9 @@ class AppConfig {
   ContinueMode continueMode;
   int defaultToolCallsLimit;
   List<String> defaultTools;
+
+  /// 首页用 AI专长开启的会话搭配的工具（设置页可调整；空 = 不带任何工具）。
+  List<String> expertiseTools;
 
   /// Template for the auto-continue message (`{n}` / `{limit}` placeholders).
   String continuePrompt;
@@ -292,6 +315,7 @@ class AppConfig {
         'continue_mode': continueMode.wire,
         'default_tool_calls_limit': defaultToolCallsLimit,
         'default_tools': defaultTools,
+        'expertise_tools': expertiseTools,
         'continue_prompt': continuePrompt,
         'max_tool_calls_per_turn': maxToolCallsPerTurn,
         'max_attachment_bytes': maxAttachmentBytes,
@@ -331,6 +355,9 @@ class AppConfig {
       continueMode: ContinueMode.parse(asString(json['continue_mode'])),
       defaultToolCallsLimit: asInt(json['default_tool_calls_limit']) ?? 20,
       defaultTools: asStringList(json['default_tools']),
+      expertiseTools: json.containsKey('expertise_tools')
+          ? asStringList(json['expertise_tools'])
+          : List<String>.of(kDefaultExpertiseTools),
       continuePrompt: asString(json['continue_prompt']) ?? kDefaultContinuePrompt,
       maxToolCallsPerTurn: asInt(json['max_tool_calls_per_turn']) ?? 0,
       maxAttachmentBytes:

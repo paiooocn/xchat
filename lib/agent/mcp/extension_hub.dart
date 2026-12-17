@@ -736,7 +736,7 @@ class ExtensionHub extends ChangeNotifier {
           final contentType = (resp.headers['content-type'] ?? '').split(';').first.trim();
           if (contentType.isNotEmpty) mime = contentType;
         }
-        if (bytes == null || bytes.isEmpty) {
+        if (bytes.isEmpty) {
           failures.add('${_clipForNote(ref.value)}（空内容）');
           continue;
         }

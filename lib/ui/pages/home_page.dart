@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../agent/tools/builtin_tools.dart';
 import '../../core/app_activity.dart';
 import '../../core/app_brand.dart';
 import '../../core/app_paths.dart';
@@ -1257,7 +1258,12 @@ class _HomePageState extends State<HomePage> {
       model: config.model.trim(),
       systemPrompt: composeExpertisePrompt(config.expertiseIds, state.expertises),
       params: params,
-      tools: List<String>.of(state.config.defaultTools),
+      // 首页用专长开启的会话搭配的工具（设置页可调，默认 kDefaultExpertiseTools）。
+      // 只取内置工具：扩展应用工具只能在会话页（「扩展应用」/「更多操作 →
+      // 扩展应用工具」）里选。
+      tools: state.config.expertiseTools
+          .where(BuiltinTools.descriptions.containsKey)
+          .toList(),
       toolCallsLimit: state.config.defaultToolCallsLimit,
       thinkingReplyMode: ThinkingReplyMode.auto,
       projectId: projectId,
@@ -1660,6 +1666,7 @@ class _MobileChatPageState extends State<_MobileChatPage> {
         ),
       );
     }
+    final controller = session == null ? null : state.controllerFor(session.id);
     return Scaffold(
       appBar: AppBar(
         title: Text(session?.title.isNotEmpty == true ? session!.title : '会话'),
@@ -1669,6 +1676,20 @@ class _MobileChatPageState extends State<_MobileChatPage> {
             icon: Icon(_showInfo ? Icons.info : Icons.info_outline),
             onPressed: () => setState(() => _showInfo = !_showInfo),
           ),
+          // 「资源」入口从信息区移到顶栏（i 图标右侧）；计数随 controller 刷新。
+          if (controller != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Center(
+                child: ListenableBuilder(
+                  listenable: controller,
+                  builder: (context, _) => _FilesPill(
+                    controller: controller,
+                    onTap: controller.requestFilesView,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
       body: session == null
@@ -3402,6 +3423,9 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
             _Header(
               controller: controller,
               showControls: widget.mobileLayout,
+              // 移动端：标题在 AppBar 里、「资源」按钮也在 AppBar 上（i 图标右侧），
+              // 信息区不再重复这两项。
+              showTitleRow: !widget.mobileLayout,
               onShowFiles: () => setState(() => _view = _ChatPanelView.files),
               onToggleFilesSidebar: widget.mobileLayout
                   ? null
@@ -3696,6 +3720,7 @@ class _Header extends StatelessWidget {
   const _Header({
     required this.controller,
     this.showControls = false,
+    this.showTitleRow = true,
     this.onShowFiles,
     this.onToggleFilesSidebar,
     this.filesSidebarOpen = false,
@@ -3705,6 +3730,10 @@ class _Header extends StatelessWidget {
 
   /// 移动端布局：模型选择与思考开关并入本面板（输入栏没有横向空间）。
   final bool showControls;
+
+  /// 第一行（会话标题 + 「资源 n」胶囊 + 资源边栏开关）。
+  /// 移动端标题在 AppBar、入口在 AppBar 上，这里关掉。
+  final bool showTitleRow;
 
   /// 切到资源视图；为空时不渲染入口胶囊（单测直接挂 `_Header` 的场景）。
   final VoidCallback? onShowFiles;
@@ -3733,30 +3762,32 @@ class _Header extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  session.title.isNotEmpty ? session.title : '(未命名会话)',
-                  style: Theme.of(context).textTheme.titleMedium,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              // 「资源 n」胶囊：常驻（n=0 不带数字），计数只读缓存、绝不扫盘。
-              if (onShowFiles != null) _FilesPill(controller: controller, onTap: onShowFiles!),
-              // 资源边栏开关（排在「资源」胶囊右侧）：保持会话窗的同时浏览产出文件。
-              if (onToggleFilesSidebar != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: _FilesSidebarToggle(
-                    open: filesSidebarOpen,
-                    onTap: onToggleFilesSidebar!,
+          if (showTitleRow) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    session.title.isNotEmpty ? session.title : '(未命名会话)',
+                    style: Theme.of(context).textTheme.titleMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-            ],
-          ),
-          const SizedBox(height: 4),
+                // 「资源 n」胶囊：常驻（n=0 不带数字），计数只读缓存、绝不扫盘。
+                if (onShowFiles != null) _FilesPill(controller: controller, onTap: onShowFiles!),
+                // 资源边栏开关（排在「资源」胶囊右侧）：保持会话窗的同时浏览产出文件。
+                if (onToggleFilesSidebar != null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: _FilesSidebarToggle(
+                      open: filesSidebarOpen,
+                      onTap: onToggleFilesSidebar!,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+          ],
           Row(
             children: [
               UsageBadge(

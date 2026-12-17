@@ -438,8 +438,10 @@ class AppState extends ChangeNotifier {
     return '${base}_${newShortId(4)}';
   }
 
-  /// 工具集候选（模板 / 向导 / 会话勾选共用）：内置工具在前，
-  /// 已启用扩展的工具在后（名称就是写进 `<tools>` 的模型侧名字）。
+  /// 工具目录：内置工具在前，已启用扩展的工具在后（名称就是写进 `<tools>` 的模型侧名字）。
+  ///
+  /// 注意：模板页 / 向导 / 设置页的「首页专长会话工具」**不**用它（只列内置工具），
+  /// 扩展应用工具只能在会话页（「扩展应用」/「更多操作 → 扩展应用工具」）里选。
   Map<String, String> get agentToolCatalog {
     final catalog = <String, String>{...BuiltinTools.descriptions};
     for (final app in extensionHub.apps) {

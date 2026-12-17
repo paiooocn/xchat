@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../agent/tools/builtin_tools.dart';
 import '../../core/app_brand.dart';
 import '../../core/app_paths.dart';
 import '../../core/app_version.dart';
@@ -298,6 +299,8 @@ class _SettingsPageState extends State<SettingsPage> {
               label: const Text('设为默认自动续判提示词'),
             ),
           ),
+          _section('首页专长会话工具'),
+          _expertiseToolsPicker(state, config),
           _section('笔记'),
           TextField(
             controller: _noteAutoSave,
@@ -683,6 +686,52 @@ class _SettingsPageState extends State<SettingsPage> {
         padding: const EdgeInsets.only(top: 20, bottom: 8),
         child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
       );
+
+  /// 首页用 AI专长开启会话时搭配的工具（点选即保存）。
+  ///
+  /// 只列内置工具：扩展应用工具只能在会话页（「扩展应用」/「更多操作 →
+  /// 扩展应用工具」）里选。
+  Widget _expertiseToolsPicker(AppState state, AppConfig config) {
+    final catalog = BuiltinTools.descriptions;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '首页用 AI专长开启会话时默认搭配的工具（点选即保存；默认 '
+          '${kDefaultExpertiseTools.length} 个）',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final entry in catalog.entries)
+              Tooltip(
+                message: entry.value,
+                child: FilterChip(
+                  key: Key('expertise-tool-${entry.key}'),
+                  label: Text(entry.key),
+                  selected: config.expertiseTools.contains(entry.key),
+                  onSelected: (selected) async {
+                    setState(() {
+                      final next = List<String>.of(config.expertiseTools);
+                      if (selected) {
+                        if (!next.contains(entry.key)) next.add(entry.key);
+                      } else {
+                        next.remove(entry.key);
+                      }
+                      config.expertiseTools = next;
+                    });
+                    await state.saveConfig();
+                  },
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 /// Helper to display platform-ish directory labels.
