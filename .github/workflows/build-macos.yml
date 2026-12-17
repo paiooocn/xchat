@@ -1,0 +1,95 @@
+name: Build macOS
+
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      gitcode_tag:
+        description: '手动发布到 GitCode Release 的 tag（如 v0.10.9），留空只构建'
+        required: false
+        default: ''
+
+jobs:
+  build-macos:
+    # 在 main 的提交说明中加 [mac-only]，为 pubspec 版本的已有 Release 补包。
+    if: github.event_name != 'push' || github.ref_type == 'tag' || contains(github.event.head_commit.message, '[mac-only]')
+    outputs:
+      backfill: ${{ steps.target.outputs.tag }}
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify existing release for macOS backfill
+        id: target
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(awk '/^version:/ {split($2,v,"[+]"); print "v" v[1]; exit}' pubspec.yaml)
+          gh release view "$tag" --json tagName
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          # 本任务需要修改临时 SDK，避免把修改写入共享缓存。
+          cache: false
+
+      - name: Build and verify universal macOS apps (XChat + SixChat)
+        run: |
+          xcodebuild -version
+          bash dist/build_macos.sh universal
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xchat-macos-universal
+          path: |
+            dist/xchat-v*-macos-universal.zip
+            dist/sixchat-v*-macos-universal.zip
+          if-no-files-found: error
+
+      - name: Attach to GitHub release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/xchat-v*-macos-universal.zip
+            dist/sixchat-v*-macos-universal.zip
+          fail_on_unmatched_files: true
+
+      - name: Append macOS assets without replacing existing files
+        if: steps.target.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+        run: gh release upload "$TAG" dist/xchat-v*-macos-universal.zip dist/sixchat-v*-macos-universal.zip
+
+  # 新标签由 publish-gitcode.yml 统一处理。
+  supplemental-gitcode:
+    needs: build-macos
+    if: needs.build-macos.outputs.backfill != '' || inputs.gitcode_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: gitcode-release-${{ needs.build-macos.outputs.backfill || inputs.gitcode_tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: xchat-macos-universal
+          path: out
+      - name: Attach to GitCode release
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_ACCESS_KEY }}
+          GITCODE_OWNER: ${{ vars.GITCODE_OWNER || 'yimopub' }}
+          GITCODE_REPO: ${{ vars.GITCODE_REPO || 'xchat' }}
+          TAG_NAME: ${{ needs.build-macos.outputs.backfill || inputs.gitcode_tag }}
+          RELEASE_NAME: XChat ${{ needs.build-macos.outputs.backfill || inputs.gitcode_tag }}
+          RELEASE_BODY: Automated release ${{ needs.build-macos.outputs.backfill || inputs.gitcode_tag }}
+        run: bash dist/gitcode_release.sh out/xchat-v*-macos-universal.zip out/sixchat-v*-macos-universal.zip

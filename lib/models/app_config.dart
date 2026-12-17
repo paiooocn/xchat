@@ -56,6 +56,11 @@ const kDefaultContinuePrompt =
     '本轮对话已累计调用工具 {n} 次，若任务已完成请直接输出最终答复，不要再调用工具；'
     '若任务仍需继续，请发起对话继续调用工具。';
 
+/// 侧栏「最近会话」下拉菜单显示的会话数（默认 5，设置页可改；0 = 不显示）。
+const int kDefaultRecentSessionCount = 5;
+const int kMinRecentSessionCount = 0;
+const int kMaxRecentSessionCount = 50;
+
 /// 首页用 AI专长开启的会话默认搭配的工具（设置页「首页专长会话工具」可改）。
 ///
 /// 与 [AppConfig.defaultTools]（新建会话向导用的默认工具集，默认为空）分开：
@@ -127,6 +132,7 @@ class AppConfig {
     this.windowSize = kDefaultWindowSize,
     this.continueMode = ContinueMode.model,
     this.defaultToolCallsLimit = 20,
+    this.recentSessionCount = kDefaultRecentSessionCount,
     List<String>? defaultTools,
     List<String>? expertiseTools,
     this.continuePrompt = kDefaultContinuePrompt,
@@ -180,6 +186,9 @@ class AppConfig {
 
   ContinueMode continueMode;
   int defaultToolCallsLimit;
+
+  /// 侧栏「最近会话」下拉菜单显示的会话数（0 = 不显示）。
+  int recentSessionCount;
   List<String> defaultTools;
 
   /// 首页用 AI专长开启的会话搭配的工具（设置页可调整；空 = 不带任何工具）。
@@ -314,6 +323,7 @@ class AppConfig {
         'window_size': windowSize,
         'continue_mode': continueMode.wire,
         'default_tool_calls_limit': defaultToolCallsLimit,
+        'recent_session_count': recentSessionCount,
         'default_tools': defaultTools,
         'expertise_tools': expertiseTools,
         'continue_prompt': continuePrompt,
@@ -354,6 +364,9 @@ class AppConfig {
           : asString(json['window_size'])!,
       continueMode: ContinueMode.parse(asString(json['continue_mode'])),
       defaultToolCallsLimit: asInt(json['default_tool_calls_limit']) ?? 20,
+      recentSessionCount: (asInt(json['recent_session_count']) ??
+              kDefaultRecentSessionCount)
+          .clamp(kMinRecentSessionCount, kMaxRecentSessionCount),
       defaultTools: asStringList(json['default_tools']),
       expertiseTools: json.containsKey('expertise_tools')
           ? asStringList(json['expertise_tools'])
