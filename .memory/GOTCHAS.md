@@ -863,3 +863,15 @@ data for current backend (SkSL). Found stages: Vulkan
   `TestWidgetsFlutterBinding.ensureInitialized()`（它把 `HttpOverrides.global` 换成假客户端，
   真实请求全 400）；② `HttpResponse.write` 写中文要先 `add(utf8.encode(...))`（否则
   `Invalid argument (string): Contains invalid characters`）。
+
+- **HTTP API 响应里的图片 URL 要宿主下载，别让模型自己抓**：`_callHttp` 的 JSON 图片结果
+  （`extractHttpImageRefs`）自动/按 `imageResultPaths` 下载进 `downloads/` 并进图像 outbox；
+  SSRF 规则 = allowlist 内主机放行（本地测试服务器靠这个），其余拒绝 loopback/私网/link-local。
+  自动识别里只有 `image/b64_json/...` 字段名或**带图片扩展名的 URL** 才收，普通 `url` 字段
+  （如 `/items/1`）不能误抓。多图落盘文件名靠 `_saveBinaryResponse` 的 `seq` 去重。
+- **HTTP 封装 body 的嵌套对象/数组不能当 string 参数**：模型传 JSON 字符串或宿主 `jsonEncode`
+  成字符串都会让接口报 `Input should be a valid dictionary`（万相/千问图像接口的 `input` /
+  `parameters`）。参数类型必须是 `object` / `array`（`isJsonContainerParamType`），schema 要
+  带 `additionalProperties` / `items`，`_coerceJsonContainer` 负责原样保留或把 JSON 字符串解析回
+  对象；接入文档导入时嵌套示例必须识别成 object/array，不能一律归 string。旧扩展已存的
+  string 类型不会自动迁移，需改类型或重新导入。

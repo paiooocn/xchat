@@ -1,5 +1,144 @@
 # STATE — 进度交接
 
+## 2026-12-10 · 给 Agent 的接口文档编写提示词：区分扩展级「使用说明」与工具级「说明」
+
+- `lib/models/http_api_doc_import.dart` 的 `kHttpApiDocAgentPrompt`：
+  - 典型流程条目明确是**扩展级「使用说明」**（整个服务的调用顺序/通用要点，会拼进每个工具的说明），
+    禁止写单个接口的功能/参数说明；
+  - 接口列表条目的中文说明明确是**工具级「说明」**（只描述该接口自身，一个接口一句话，不重复典型流程）；
+  - 交付前自查增加「两种说明没有写反」。
+- 测试：`test/http_api_doc_import_test.dart` 加 3 处断言；已跑 11/11 通过。
+
+## 2026-12-10 · release: v0.10.7（HTTP API 封装整批改进，已提交未打标签）
+
+- 版号 `dist/bump_version.sh -m 0.10.7 -c` → **0.10.7+1**（`app_version_test` 通过）。
+- 本批含：HTTP API 嵌套 body 的 `object/array` 参数与导入识别；接入文档解析导入
+  「使用说明 / 典型流程」更稳；生图接口 JSON 响应里的图片结果自动下载到 `downloads/`
+  并挂成图像附件（`imageResultPaths` + 自动识别）。
+- 按用户要求：**已提交，不打标签、不推送**。
+
+## 2026-12-10 · 生图类 HTTP API：响应 JSON 里的图片结果自动下载 + 挂成图像附件
+
+**需求**（用户）：http_api 生图扩展能拿到图片 URL 但不会下载结果 —— 问「改 http_api 结构还是加配套下载工具」。
+**结论**：改 http_api 结构（宿主在 `_callHttp` 里解析响应并下载），不加模型可调用的下载工具
+（避免多一轮工具调用、不给模型任意 URL 抓取的 SSRF 面、图片 URL 24h 过期）。
+
+**做了什么**
+
+- `lib/models/extension_app.dart`：`ExtensionToolState.imageResultPaths`（JSON `image_paths`，
+  仅非空才写；copyWith / fromJson 同步），编辑器里可填图片字段路径（可空 = 自动识别）。
+- `lib/models/extension_http.dart`：新增 `HttpImageRef` / `extractHttpImageRefs`：
+  - 配置路径支持 `a.b[].c` / `a[0].b` / 可选 `$` 前缀；留空自动识别图片字段名
+    （含 `image`、`b64_json`、`*base64*` 等）、带图片扩展名的 URL 与 `data:image/...`；
+  - 普通 `url` 字段只在 URL 是图片扩展名时才算，非图片 URL 不误抓。
+- `lib/agent/mcp/extension_hub.dart`：`_callHttp` 成功后对 JSON 响应调 `_downloadResponseImages`：
+  - URL 下载（同 client；SSRF：allowlist 内主机放行，其余拒绝 loopback/私网/link-local）、
+    base64/data URI 解码；按魔数/Content-Type/URL 扩展名判定 MIME（非图片跳过）；
+  - 存进 `<sandbox>/downloads/<tool>-image-<ts>-<seq>.<ext>`（`_saveBinaryResponse` 加 `seq`），
+    `bundle.addImages` → 引擎挂成工具消息图像附件；返回文本前置摘要
+    「图片结果已下载 N 张…」（后面保留原始 JSON）。
+- UI `lib/ui/pages/extensions_page.dart`：接口卡新增「图片结果路径（可空 = 自动识别；一行一个）」
+  输入框（`Key('endpoint-image-paths-$index')`）。
+- 测试：`test/extension_http_test.dart` +3（自动识别 / 配置路径 / data URI 与 b64_json）、
+  序列化断言补 `imageResultPaths`；`test/extension_hub_test.dart` +1（本地 HttpServer 返回
+  JSON→图片 URL，验证下载落盘、bytes 一致、`bundle.takeImages()` 有图）。
+- `FEATURES.md`、`.memory/{ARCHITECTURE,STATE,MAP}`。
+
+**怎么验证**（已跑）
+
+```sh
+flutter test --no-pub test/extension_http_test.dart \
+    test/extension_hub_test.dart test/http_api_doc_import_test.dart   # 51/51
+```
+
+**下一步 / 遗留**
+- 图片下载后既存 `downloads/` 又作为附件挂到工具消息（模型下一轮可看图）。
+- 旧扩展无需改配置：`image` 字段会被自动识别；特殊结构在编辑器填「图片结果路径」即可。
+- 未做：下载体积上限（受 `_callHttp` 超时约束）；非图片附件（如音频 URL）自动下载。
+
+## 2026-12-10 · HTTP API 文档解析：更稳地导入「使用说明 / 典型流程」
+
+**需求**（用户）：「http_api 解析文档时，也导入工具的 使用说明 / 典型流程」。
+
+**做了什么**
+
+- `lib/models/http_api_doc_import.dart` 的 `_extractGuide` 增强（字段链路本来就有：
+  `HttpApiDocImport.guide → toApp().guide` / 编辑器 `_fillFromHttpDoc` 写 `_guide`）：
+  - 新增 `_guideHeadingRe`：容忍 `## 典型流程` / `### **使用说明**` / `- 典型流程：…` /
+    `【使用说明】` / `**使用说明**：…` 等 Markdown 写法；`_guideInlineRe` 兜底句中
+    「典型流程：…」。
+  - 标题独占一行时允许隔空行再取正文；新增 `_isGuideStopLine`（下一个 Markdown 标题 /
+    分隔线 / 注意·说明·接口列表·应用地址等字段为止）。
+  - 多个「使用说明 / 典型流程」段落会拼接（总长仍 500 字截断）。
+- 测试：`test/http_api_doc_import_test.dart` 新增 1 例（Markdown 标题 + 加粗 + 列表符 +
+  多行正文 + 多段拼接 + 句中写法）。
+- `FEATURES.md` 同步？（本轮仅在 STATE 记录；解析行为没有新 UI）。
+
+**怎么验证**
+
+```sh
+flutter analyze --no-pub lib test
+flutter test --no-pub test/http_api_doc_import_test.dart
+```
+
+**怎么验证**（已跑）
+
+```sh
+flutter test --no-pub test/http_api_doc_import_test.dart   # 11/11
+flutter test --no-pub test/extension_http_test.dart        # 13/13
+```
+
+（上轮失败的 1 例是测试自身没给 `${EXAMPLE_API_KEY}` 槽位值，已在
+`test/http_api_doc_import_test.dart` 里补 `values`。）
+
+**回退（同日）**：曾给 string 型 body 参数加了「JSON 字符串自动解析成对象」的兼容，
+用户确认 `string` 类型就是要保留引号转义（不隐式改类型），已回退该逻辑与对应测试；
+`object` / `array` 类型仍按嵌套 JSON 发出。
+
+**下一步 / 遗留**
+
+- 未跑 analyze（按 Harness 约定不代跑）。
+- 若文档把每个接口各自写「典型流程」而不是整份文档一段，当前仍按整份汇总；
+  需要按工具分别挂说明需另定字段。
+
+## 2026-12-10 · 修：HTTP API 封装的嵌套 body（input / parameters）被序列化成字符串 / 空串
+
+**现象**（用户）：调用万相图像接口 400 `Input should be a valid dictionary` —— 工具请求里
+`"input": "{\"messages\": ...}"`（JSON 对象被发成字符串）、`"parameters": ""`。
+
+**根因**：`HttpParamSpec.type` 只有标量类型（string/integer/number/boolean），
+`parseHttpApiDoc._typeOfExample` 把嵌套 Map/List 示例归为 `string`，schema 也让模型传字符串；
+`buildHttpRequestSpec._coerceJson` 对非字符串值还 `jsonEncode` 成字符串。
+
+**做了什么**
+- `lib/models/extension_app.dart`：`kHttpParamTypes` 增加 `object` / `array`；新增
+  `isJsonContainerParamType`。
+- `lib/models/extension_http.dart`：`httpToolInputSchema` 为 object 加 `additionalProperties: true`、
+  array 加 `items: {}`；`_coerceJson` 分派 object/array 到新 `_coerceJsonContainer`
+  （Map/List 原样保留；JSON 字符串解析回对象/数组；不匹配给出明确错误，不再静默字符串化）。
+- `lib/models/http_api_doc_import.dart`：`_typeOfExample` 把 Map→`object`、List→`array`；
+  `_descOfExample` 为嵌套值生成「JSON 对象/数组，按此结构填写：<示例>」描述（schema 里给模型看）；
+  `kHttpApiDocAgentPrompt` 的 body 约定补充嵌套对象/数组写法与万相示例。
+- UI：参数类型下拉自动多出 `object` / `array`（`kHttpParamTypes` 驱动），无额外改动。
+- 测试：`test/extension_http_test.dart` +3（object/array schema；嵌套 body 原样发出 +
+  JSON 字符串解析 + 空串可选省略 + 非法报错；array 参数）；
+  `test/http_api_doc_import_test.dart` +1（嵌套 body 示例导入为 object/array 并直接构建请求验证）。
+- `FEATURES.md`、`.memory/{STATE,ARCHITECTURE,GOTCHAS,MAP}`。
+
+**注意**：修复前已导入并保存的扩展，`input` / `parameters` 的参数类型仍是旧的 `string`，
+需要在扩展编辑器把类型改成 `object`（或重新从文档导入一次）才会按嵌套对象发送。
+
+**怎么验证**
+```sh
+flutter analyze --no-pub lib test
+flutter test --no-pub test/extension_http_test.dart test/http_api_doc_import_test.dart
+dart run tool/gen_memory_index.dart
+```
+
+**下一步 / 遗留**
+- 未跑 analyze/test（按 Harness 约定不代跑）。
+- 旧扩展的类型不会自动迁移（原嵌套信息已丢失）。
+
 ## 2026-12-10 · 扩展应用页：给 Agent 的 HTTP 接口接入文档「编写提示词」（可查看 / 复制）
 
 **需求**（用户）：「在『扩展应用』页面提供一份供 agent 使用的编写接入 http_api 的提示词，可查看 / 复制」。

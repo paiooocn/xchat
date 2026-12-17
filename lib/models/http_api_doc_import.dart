@@ -277,27 +277,79 @@ HttpApiDocImport parseHttpApiDoc(String text) {
 
 // ---------------------------------------------------------------- 内部
 
-/// 抽「典型流程 / 使用说明」段落（到空行或下一个 `注意：`/`说明：` 之类的段落为止）。
+/// 抽「典型流程 / 使用说明」段落（会填进扩展的「使用说明 / 典型流程」字段）。
+///
+/// 容忍常见写法：`典型流程：…`、`## 典型流程` + 后续段落、
+/// `**使用说明**：…`、`- 使用流程：…`、句子里带 `典型流程：…`；
+/// 多段（使用说明 + 典型流程）会拼在一起，到空行 / 下一个章节 / 字段为止。
 String _extractGuide(String raw) {
   final lines = raw.split('\n');
-  final headingRe = RegExp(r'^(典型流程|使用流程|操作流程|接入流程|调用流程|推荐流程|使用说明)\s*[:：]?');
-  final stopRe = RegExp(r'^(注意|说明|常用接口|接口列表|API\s*Key|鉴权|应用地址|服务地址)\s*[:：]', caseSensitive: false);
-  final out = <String>[];
-  for (var i = 0; i < lines.length; i++) {
-    final trimmed = lines[i].trim();
-    if (!headingRe.hasMatch(trimmed)) continue;
-    out.add(trimmed);
-    for (var j = i + 1; j < lines.length; j++) {
+  final sections = <String>[];
+  var i = 0;
+  while (i < lines.length) {
+    final match = _matchGuideHeading(lines[i]);
+    if (match == null) {
+      i++;
+      continue;
+    }
+    final label = match.group(1)!.trim();
+    final inline = (match.group(2) ?? '').trim();
+    final collected = <String>[inline.isEmpty ? '$label：' : '$label：$inline'];
+    var j = i + 1;
+    if (inline.isEmpty) {
+      // 标题独占一行时允许隔一个空行再写正文。
+      while (j < lines.length && lines[j].trim().isEmpty) {
+        j++;
+      }
+    }
+    for (; j < lines.length; j++) {
       final next = lines[j].trim();
       if (next.isEmpty) break;
-      if (stopRe.hasMatch(next)) break;
-      out.add(next);
+      if (_isGuideStopLine(next)) break;
+      collected.add(next);
     }
-    break;
+    sections.add(collected.join('\n').trim());
+    i = j;
   }
-  if (out.isEmpty) return '';
-  final text = out.join('\n').trim();
+  if (sections.isEmpty) return '';
+  final text = sections.join('\n').trim();
   return text.length > 500 ? '${text.substring(0, 500)}…' : text;
+}
+
+/// 「典型流程 / 使用说明」小标题：容忍 `#` 标题、列表符、`**加粗**`、`【】` 与行内写法。
+RegExpMatch? _matchGuideHeading(String line) {
+  final trimmed = line.trim();
+  if (trimmed.isEmpty) return null;
+  final anchored = _guideHeadingRe.firstMatch(trimmed);
+  if (anchored != null) return anchored;
+  // 句子中间出现「典型流程：…」也认。
+  return _guideInlineRe.firstMatch(trimmed);
+}
+
+final RegExp _guideHeadingRe = RegExp(
+  r'^(?:#{1,6}\s*)?(?:[-*+•·]\s+)?(?:\d+[.、)]\s*)?(?:\*\*|__|【)?\s*'
+  r'((?:典型流程|使用说明)\s*[/、与和]\s*(?:典型流程|使用说明)'
+  r'|典型流程|使用流程|操作流程|接入流程|调用流程|推荐流程|典型用法|使用说明|使用方式|调用说明|流程说明)'
+  r'\s*(?:\*\*|__|】)?\s*[:：]?\s*(.*)$',
+);
+final RegExp _guideInlineRe = RegExp(
+  r'(典型流程|使用流程|使用说明)\s*[:：]\s*(.+)$',
+);
+
+/// 段落结束判据：下一个字段 / 章节 / `注意：` 之类。
+bool _isGuideStopLine(String line) {
+  final trimmed = line.trim();
+  if (RegExp(r'^#{1,6}\s').hasMatch(trimmed)) return true;
+  if (RegExp(r'^(?:[-*_]\s*){3,}$').hasMatch(trimmed)) return true;
+  final stripped = trimmed
+      .replaceFirst(RegExp(r'^(?:[-*+•·]\s+)'), '')
+      .replaceFirst(RegExp(r'^(?:\*\*|__)'), '')
+      .replaceFirst(RegExp(r'(?:\*\*|__)$'), '')
+      .trim();
+  return RegExp(
+    r'^(注意|说明|常用接口|接口列表|端点|API\s*Key|鉴权|应用地址|服务地址|Base\s*URL|Base\s*Url)\s*[:：]',
+    caseSensitive: false,
+  ).hasMatch(stripped);
 }
 
 String? _extractApiKey(String raw) {
@@ -448,10 +500,19 @@ String _typeOfExample(Object? value) {
   if (value is bool) return 'boolean';
   if (value is int) return 'integer';
   if (value is double) return 'number';
+  // 嵌套对象/数组：保留成 JSON 对象/数组参数（不再退化成字符串）。
+  if (value is Map) return 'object';
+  if (value is List) return 'array';
   return 'string';
 }
 
 String _descOfExample(Object? value) {
+  if (value is Map || value is List) {
+    final label = value is List ? 'JSON 数组' : 'JSON 对象';
+    var sample = jsonEncode(value);
+    if (sample.length > 300) sample = '${sample.substring(0, 300)}…';
+    return '$label，按此结构填写：$sample';
+  }
   if (value is! String) return '';
   final text = value.trim();
   final placeholder = RegExp(r'^<(.+)>$').firstMatch(text);
@@ -503,13 +564,13 @@ const String kHttpApiDocAgentPrompt = '''
 - 应用地址：单独一行，写成 `应用地址：https://host/`（只写协议 + 域名 + 端口，不带路径）。
 - API Key：单独一行，写成 `API Key：<真实 Key>`；不掌握 Key 时写 `API Key：REPLACE_WITH_YOUR_API_KEY`（至少 8 位字母/数字/下划线），并提醒我替换。密钥只会被提取进本机保管库，不会写进扩展定义。
 - 鉴权：单独一行，写成 `鉴权：所有请求带请求头 X-API-Key: <Key>`；用 Bearer 就写 `鉴权：所有请求带请求头 Authorization: Bearer <Key>`。不要把 Key 拼进 URL 查询串。
-- 典型流程：一行 `典型流程：…` 开头，后面同一段（中间不要空行，总长不超过 500 字）写清调用顺序与要点；这段会作为「使用说明」随每个工具发给模型。这一段里不要出现 `GET /path` 这种端点写法（会被误当成接口），用文字描述步骤。
+- 典型流程：一行 `典型流程：…` 开头，后面同一段（中间不要空行，总长不超过 500 字）写清**整个服务的**调用顺序与通用要点（先调哪个接口、再接着调哪个、哪些步骤不可逆/需先确认等）；这段会作为**扩展级「使用说明」**，被拼进该扩展下每个工具的说明里发给模型。**不要在这里写单个接口自身的功能/参数说明**（那属于接口列表里每个接口前面的工具级「说明」）；也不要出现 `GET /path` 这种端点写法（会被误当成接口），用文字描述步骤。
 - 接口列表：每个接口单独一行，格式为 `- <中文说明>：<METHOD> <路径或 URL>`：
   · METHOD 只能是 GET / POST / PUT / PATCH / DELETE / HEAD；
-  · 说明写在 METHOD 前面（方法之后不要再写说明）；
+  · 说明写在 METHOD 前面（方法之后不要再写说明）；这个中文说明是**工具级「说明」**，只描述该接口自身是做什么的（如“条目列表”“条目详情”“新增条目”），一个接口一句话，不要写成整个服务的调用流程，也不要重复「典型流程」的内容；
   · 与应用地址同源的接口写相对路径（如 `/admin/api/questionnaires`），跨域接口写完整 URL；
   · 路径参数、查询参数用 `{name}` 占位：`GET /v1/items/{slug}`、`GET /v1/items?page={page}&size={size}`；占位名只能是字母、数字、下划线；
-  · 需要请求体的接口（POST / PUT / PATCH），在接口行下面缩进两格写一行 `body: {…}` 合法 JSON 示例：键名即参数名，值的类型决定参数类型（字符串 / 整数 / 小数 / true、false），字符串里的说明写在尖括号里（如 `"content": "<整份 md>"`）。示例里不要写注释、不要写省略号；
+  · 需要请求体的接口（POST / PUT / PATCH），在接口行下面缩进两格写一行 `body: {…}` 合法 JSON 示例：键名即参数名，值的类型决定参数类型（字符串 / 整数 / 小数 / true、false / 嵌套对象 `{…}` / 数组 `[…]`），字符串里的说明写在尖括号里（如 `"content": "<整份 md>"`）。嵌套对象/数组会原样作为 JSON 对象/数组参数发出，所以接口要求嵌套 body 时直接照真实结构写，例如 `body: {"model": "wan2.7-image-pro", "input": {"messages": [{"role": "user", "content": [{"text": "<画面描述>"}]}]}, "parameters": {"size": "2K", "n": 1}}`。示例里不要写注释、不要写省略号；
   · 只列真实存在的接口，一个接口一行，每个接口最多一行 body。
 
 【文档示例】
@@ -517,6 +578,7 @@ $kHttpApiDocAgentPromptExample
 
 【交付前自查】
 - 有名称（中文引号）、应用地址、API Key、鉴权、典型流程、接口列表共 6 项；
+- 两种说明没有写反：「典型流程」是扩展级的整体调用顺序/通用要点（不是某个接口的功能介绍）；每个接口前的说明是工具级的，只描述该接口自身用途；
 - 每个接口都形如 `- 说明：METHOD /path`，METHOD 与路径之间只有一个空格；
 - `{param}` 占位都写在路径或查询串里，没有写进 body；
 - body 示例能通过 JSON 解析；

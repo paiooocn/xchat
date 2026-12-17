@@ -30,8 +30,12 @@ Map<String, Object?> httpToolInputSchema(ExtensionToolState tool) {
   for (final param in tool.params) {
     final name = param.name.trim();
     if (name.isEmpty) continue;
+    final type = kHttpParamTypes.contains(param.type) ? param.type : 'string';
     properties[name] = <String, Object?>{
-      'type': kHttpParamTypes.contains(param.type) ? param.type : 'string',
+      'type': type,
+      // 嵌套对象/数组要放开内部结构：模型直接传 JSON 对象/数组，而不是字符串。
+      if (type == 'object') 'additionalProperties': true,
+      if (type == 'array') 'items': <String, Object?>{},
       if (param.description.trim().isNotEmpty) 'description': param.description.trim(),
       if (param.enumValues.isNotEmpty) 'enum': param.enumValues,
     };
@@ -304,6 +308,9 @@ Object? _coerceJson(HttpParamSpec param, Object? raw) {
     final number = raw is num ? raw : num.tryParse('$raw'.trim());
     if (number == null) throw HttpApiException('参数「$name」需要数字，收到：$raw');
     value = number;
+  } else if (isJsonContainerParamType(param.type)) {
+    final wantArray = param.type == 'array';
+    value = _coerceJsonContainer(name, raw, wantArray: wantArray);
   } else {
     value = raw is String ? raw : jsonEncode(raw);
   }
@@ -313,4 +320,249 @@ Object? _coerceJson(HttpParamSpec param, Object? raw) {
     );
   }
   return value;
+}
+
+/// 嵌套 JSON 参数：对象/数组原样保留；也容忍模型把同一结构写成 JSON 字符串
+/// （解析后仍按对象/数组发出，不再落成字符串）。
+Object? _coerceJsonContainer(String name, Object? raw, {required bool wantArray}) {
+  final label = wantArray ? 'JSON 数组' : 'JSON 对象';
+  Object? value = raw;
+  if (raw is String) {
+    final text = raw.trim();
+    if (text.isEmpty) {
+      throw HttpApiException('参数「$name」需要 $label，收到空字符串');
+    }
+    try {
+      value = jsonDecode(text);
+    } catch (_) {
+      final preview = text.length > 80 ? '${text.substring(0, 80)}…' : text;
+      throw HttpApiException('参数「$name」需要 $label（请直接传 $label）：$preview');
+    }
+  }
+  if (wantArray) {
+    if (value is List) return value;
+  } else {
+    if (value is Map) return value;
+  }
+  final preview = value is String ? value : jsonEncode(value);
+  final clipped = preview.length > 80 ? '${preview.substring(0, 80)}…' : preview;
+  throw HttpApiException('参数「$name」需要 $label，收到：$clipped');
+}
+
+// ---------------------------------------------------------------- 响应里的图片结果
+
+/// 响应 JSON 里找到的一条图片引用：远程 URL / data URI / 裸 base64。
+class HttpImageRef {
+  const HttpImageRef({required this.value, this.isBase64 = false, this.mimeType = ''});
+
+  /// URL（[isBase64] 为 false）或 base64 负载（已去空白）。
+  final String value;
+  final bool isBase64;
+
+  /// data URI / 路径里已知的 MIME 提示（空 = 下载后按魔数判断）。
+  final String mimeType;
+}
+
+/// 从 HTTP 响应 JSON 里提取图片引用。
+///
+/// * [paths] 非空：按配置的路径取值（支持 `a.b[].c` / `a[0].b` 与可选 `$.` 前缀）；
+/// * [paths] 为空：自动识别常见图片字段（`image` / `image_url` / `b64_json` …）
+///   与图片 URL / `data:image/...` 字符串。
+///
+/// 响应不是 JSON 时返回空列表（文本/二进制响应走别的分支）。
+List<HttpImageRef> extractHttpImageRefs(
+  String responseText, {
+  List<String> paths = const <String>[],
+}) {
+  final text = responseText.trim();
+  if (text.isEmpty) return const <HttpImageRef>[];
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } catch (_) {
+    return const <HttpImageRef>[];
+  }
+  final out = <HttpImageRef>[];
+  final seen = <String>{};
+  final imageExtensions = const <String>{
+    'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'avif',
+  };
+
+  bool looksLikeImageUrl(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return false;
+    final dot = uri.path.lastIndexOf('.');
+    if (dot < 0) return false;
+    return imageExtensions.contains(uri.path.substring(dot + 1).toLowerCase());
+  }
+
+  void addString(String raw, {bool preferBase64 = false, String mimeHint = ''}) {
+    final value = raw.trim();
+    if (value.isEmpty) return;
+    if (value.startsWith('data:image/')) {
+      final comma = value.indexOf(',');
+      if (comma < 0) return;
+      final meta = value.substring(5, comma); // image/png;base64
+      if (!meta.toLowerCase().contains('base64')) return;
+      final payload = value.substring(comma + 1).replaceAll(RegExp(r'\s+'), '');
+      if (payload.isEmpty || !seen.add(payload)) return;
+      out.add(HttpImageRef(
+        value: payload,
+        isBase64: true,
+        mimeType: meta.split(';').first.trim(),
+      ));
+      return;
+    }
+    if (value.startsWith('http://') || value.startsWith('https://')) {
+      if (!seen.add(value)) return;
+      out.add(HttpImageRef(value: value, mimeType: mimeHint));
+      return;
+    }
+    if (preferBase64 && _looksLikeBase64(value)) {
+      final payload = value.replaceAll(RegExp(r'\s+'), '');
+      if (!seen.add(payload)) return;
+      out.add(HttpImageRef(value: payload, isBase64: true, mimeType: mimeHint));
+    }
+  }
+
+  bool isImageKey(String lower) =>
+      lower != 'url' &&
+      lower != 'uri' &&
+      lower != 'link' &&
+      (lower.contains('image') ||
+          lower == 'img' ||
+          lower.startsWith('img_') ||
+          lower == 'b64_json' ||
+          lower.contains('base64'));
+
+  void collectImageValue(Object? node, {String mimeHint = ''}) {
+    if (node is String) {
+      addString(node, preferBase64: true, mimeHint: mimeHint);
+    } else if (node is List) {
+      for (final item in node) {
+        collectImageValue(item, mimeHint: mimeHint);
+      }
+    } else if (node is Map) {
+      node.forEach((key, value) {
+        final lower = '$key'.toLowerCase();
+        if (value is String) {
+          final base64Key = lower.contains('b64') || lower.contains('base64');
+          addString(value, preferBase64: base64Key, mimeHint: mimeHint);
+        } else {
+          collectImageValue(value, mimeHint: mimeHint);
+        }
+      });
+    }
+  }
+
+  void considerFreeString(String value) {
+    final trimmed = value.trim();
+    if (trimmed.startsWith('data:image/') || looksLikeImageUrl(trimmed)) {
+      addString(trimmed);
+    }
+  }
+
+  void walk(Object? node) {
+    if (node is Map) {
+      node.forEach((key, value) {
+        final lower = '$key'.toLowerCase();
+        if (isImageKey(lower)) {
+          collectImageValue(value);
+        } else if (value is String) {
+          // 非图片字段：只认 data:image 与带图片扩展名的 URL。
+          considerFreeString(value);
+        } else {
+          walk(value);
+        }
+      });
+    } else if (node is List) {
+      for (final item in node) {
+        if (item is String) {
+          considerFreeString(item);
+        } else {
+          walk(item);
+        }
+      }
+    } else if (node is String) {
+      considerFreeString(node);
+    }
+  }
+
+  final configured = paths
+      .map((path) => path.trim())
+      .where((path) => path.isNotEmpty)
+      .toList();
+  if (configured.isNotEmpty) {
+    for (final path in configured) {
+      for (final value in _selectJsonPathValues(decoded, path)) {
+        if (value is String) {
+          addString(value, preferBase64: true);
+        } else if (value is List) {
+          for (final item in value) {
+            if (item is String) addString(item, preferBase64: true);
+          }
+        } else if (value is Map) {
+          collectImageValue(value);
+        }
+      }
+    }
+  } else {
+    walk(decoded);
+  }
+  return out;
+}
+
+/// 简单 JSON 路径取值：`output.choices[].message.content[].image`、`data[0].url`、
+/// 可选 `$` 前缀；`[]` / `[*]` 展开数组，`[n]` 取指定下标。
+List<Object?> _selectJsonPathValues(Object? root, String rawPath) {
+  var path = rawPath.trim();
+  if (path.startsWith(r'$.')) {
+    path = path.substring(2);
+  } else if (path.startsWith(r'$')) {
+    path = path.substring(1);
+  }
+  if (path.isEmpty) return const <Object?>[];
+  var current = <Object?>[root];
+  for (final token in path.split('.')) {
+    if (token.isEmpty) continue;
+    final match = RegExp(r'^([^\[\]]*)((?:\[[^\]]*\])*)$').firstMatch(token);
+    if (match == null) return const <Object?>[];
+    final name = match.group(1)!.trim();
+    if (name.isNotEmpty) {
+      final next = <Object?>[];
+      for (final value in current) {
+        if (value is Map && value.containsKey(name)) {
+          next.add(value[name]);
+        }
+      }
+      current = next;
+    }
+    final brackets = RegExp(r'\[([^\]]*)\]')
+        .allMatches(match.group(2) ?? '')
+        .map((m) => m.group(1)!.trim())
+        .toList();
+    for (final bracket in brackets) {
+      final next = <Object?>[];
+      for (final value in current) {
+        if (bracket.isEmpty || bracket == '*') {
+          if (value is List) next.addAll(value);
+        } else {
+          final index = int.tryParse(bracket);
+          if (index != null && value is List && index >= 0 && index < value.length) {
+            next.add(value[index]);
+          }
+        }
+      }
+      current = next;
+    }
+    if (current.isEmpty) return const <Object?>[];
+  }
+  return current;
+}
+
+/// 裸 base64（`b64_json` 之类）的粗判：长度够、字符集干净。
+bool _looksLikeBase64(String value) {
+  final compact = value.replaceAll(RegExp(r'\s+'), '');
+  if (compact.length < 32 || compact.length % 4 != 0) return false;
+  return RegExp(r'^[A-Za-z0-9+/]+={0,2}$').hasMatch(compact);
 }

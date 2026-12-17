@@ -108,6 +108,50 @@ void main() {
       expect(doc.tools.where((t) => t.name.contains('prompt_2')), isEmpty);
     });
 
+    test('body 示例里的嵌套对象/数组 ⇒ object / array 参数（不再是字符串）', () {
+      final doc = parseHttpApiDoc('''
+「万相生图」接入说明
+应用地址：https://api.example.com
+API Key：demo-key-0123456789abcdef
+鉴权：所有请求带请求头 Authorization: Bearer demo-key-0123456789abcdef
+- 万相生图：POST /generate
+  body: {"model": "wan2.7-image-pro", "input": {"messages": [{"role": "user", "content": [{"text": "<画面描述>"}]}]}, "parameters": {"size": "2K", "n": 1}, "refs": ["a", "b"]}
+''');
+      expect(doc.ok, isTrue, reason: doc.error);
+      final tool = doc.tools.single;
+      final byName = <String, HttpParamSpec>{
+        for (final p in tool.params) p.name: p,
+      };
+      expect(byName['model']!.type, 'string');
+      expect(byName['input']!.type, 'object');
+      expect(byName['parameters']!.type, 'object');
+      expect(byName['refs']!.type, 'array');
+      expect(byName['input']!.description, contains('JSON 对象'));
+      expect(byName['input']!.description, contains('messages'));
+
+      // 导入的定义直接构建请求：嵌套 body 仍是 JSON 对象/数组。
+      final app = doc.toApp();
+      final spec = buildHttpRequestSpec(
+        app: app,
+        tool: tool,
+        arguments: <String, Object?>{
+          'model': 'wan2.7-image-pro',
+          'input': <String, Object?>{
+            'messages': <Object?>[
+              <String, Object?>{'role': 'user'},
+            ],
+          },
+          'parameters': <String, Object?>{'size': '2K', 'n': 1},
+          'refs': <Object?>['a', 'b'],
+        },
+        values: const <String, String>{'EXAMPLE_API_KEY': 'demo-key-0123456789abcdef'},
+      );
+      final body = spec.body! as Map;
+      expect(body['input'], isA<Map>());
+      expect((body['parameters'] as Map)['size'], '2K');
+      expect(body['refs'], <Object?>['a', 'b']);
+    });
+
     test('抽「典型流程」当使用说明（会拼进工具说明发给模型）', () {
       final doc = parseHttpApiDoc(_sampleDoc);
       expect(doc.guide, contains('典型流程'));
@@ -115,6 +159,69 @@ void main() {
       expect(doc.guide, contains('取回 XLSX'));
       expect(doc.guide, isNot(contains('注意')));
       expect(doc.toApp().guide, doc.guide);
+    });
+
+    test('使用说明 / 典型流程：容忍 Markdown 标题、加粗、列表符与多行正文', () {
+      final doc = parseHttpApiDoc('''
+「演示 API」接入说明
+应用地址：https://api.demo.com
+API Key：demo-key-0123456789abcdef
+鉴权：所有请求带请求头 Authorization: Bearer demo-key-0123456789abcdef
+
+## 典型流程
+1. 先调用列表接口确认数据。
+2. 再调用详情接口取单条。
+
+### **使用说明**
+- 一次最多提交 20 条。
+- 失败时看返回的 code 与 message。
+
+## 接口列表
+- 列表：GET /v1/items
+''');
+      expect(doc.ok, isTrue, reason: doc.error);
+      expect(doc.guide, contains('典型流程'));
+      expect(doc.guide, contains('先调用列表接口'));
+      expect(doc.guide, contains('一次最多提交 20 条'));
+      expect(doc.guide, isNot(contains('接口列表')));
+      expect(doc.toApp().guide, doc.guide);
+
+      // 单行加粗 / 列表符 / 句中带「典型流程：」也认。
+      final inline = parseHttpApiDoc('''
+「演示 API」接入说明
+应用地址：https://api.demo.com
+API Key：demo-key-0123456789abcdef
+鉴权：带 X-API-Key
+- **典型流程**：先查列表，再取详情。
+- 列表：GET /v1/items
+''');
+      expect(inline.ok, isTrue, reason: inline.error);
+      expect(inline.guide, contains('先查列表，再取详情'));
+
+      final prose = parseHttpApiDoc('''
+「演示 API」接入说明
+应用地址：https://api.demo.com
+API Key：demo-key-0123456789abcdef
+鉴权：带 X-API-Key
+接入前请阅读本文档，典型流程：先取清单再调用。
+- 列表：GET /v1/items
+''');
+      expect(prose.ok, isTrue, reason: prose.error);
+      expect(prose.guide, contains('先取清单再调用'));
+
+      // 合并标题「使用说明 / 典型流程」独占一行后隔空行再写正文。
+      final combined = parseHttpApiDoc('''
+「演示 API」接入说明
+应用地址：https://api.demo.com
+API Key：demo-key-0123456789abcdef
+鉴权：带 X-API-Key
+### 使用说明 / 典型流程
+
+先取清单，再按 id 取详情。
+- 列表：GET /v1/items
+''');
+      expect(combined.ok, isTrue, reason: combined.error);
+      expect(combined.guide, contains('先取清单，再按 id 取详情'));
     });
 
     test('生成的扩展定义可直接用：HTTP 封装 / allowlist 含主机 / 工具名合法', () {
@@ -191,6 +298,10 @@ API Key：demo-key-0123456789abcdef
   group('给 Agent 的编写提示词', () {
     test('提示词内嵌的示例文档能被一次解析成功（提示词与解析规则一致）', () {
       expect(kHttpApiDocAgentPrompt, contains(kHttpApiDocAgentPromptExample));
+      // 明确区分「扩展级使用说明」与「工具级说明」，避免两者写反。
+      expect(kHttpApiDocAgentPrompt, contains('扩展级「使用说明」'));
+      expect(kHttpApiDocAgentPrompt, contains('工具级「说明」'));
+      expect(kHttpApiDocAgentPrompt, contains('不要在这里写单个接口自身'));
       final doc = parseHttpApiDoc(kHttpApiDocAgentPromptExample);
       expect(doc.ok, isTrue, reason: doc.error);
       expect(doc.name, '示例条目服务');

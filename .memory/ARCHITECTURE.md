@@ -310,7 +310,10 @@ UI 发消息
    `ExtensionHub.sessionFactory`）—— 别在门面之外再引 SDK 类型。HTTP 封装的纯逻辑在
    `lib/models/extension_http.dart`：参数表生成 schema、`{param}` 占位替换（path/query 都百分号编码）、
    类型/枚举/必填校验、**host allowlist**（`httpHostAllowlist` 来自 `url` + 绝对 URL 模板，I6）与
-   body 模板合并；模型只能填已声明参数位，改不了主机与路径结构。MCP 的 image 结果进
+   body 模板合并；模型只能填已声明参数位，改不了主机与路径结构。参数类型除标量外还有
+   `object` / `array`（`isJsonContainerParamType`）：schema 带 `additionalProperties` / `items`，
+   `_coerceJsonContainer` 保留嵌套 JSON 对象/数组（模型传 JSON 字符串也解析回对象），
+   **不再把嵌套 body 序列化成字符串**；接入文档导入的 `body:` 示例里嵌套值按 object/array 识别。MCP 的 image 结果进
    `ExtensionToolBundle` 的 image outbox（`takeImages`），由 `AgentEngine._attachToolImage`
    挂成工具消息附件（不再把 base64 塞进文本）。**会话级临时停用**（`ExtensionHub.setSessionToolDisabled`）
    只在进程内存里（不写全局配置、不写会话 XML），`buildTools(sessionId:)` 过滤。
@@ -318,4 +321,9 @@ UI 发消息
    `lib/models/http_api_doc_import.dart`（`parseHttpApiDoc`，纯逻辑：名称/地址/鉴权 Header/
    端点/`{param}` 参数/`body:` 示例 JSON 参数，明文 Key 只进 `HttpDocSecret`→保管库，
    工具默认不启用）；②HTTP 封装的**非文本响应**（xlsx/png/pdf…）不硬解，存进
-   `<sandbox>/downloads/` 回相对路径（判据用精确/后缀匹配，别 `contains('xml')`）。
+   `<sandbox>/downloads/` 回相对路径（判据用精确/后缀匹配，别 `contains('xml')`）；
+   ③HTTP 封装的 **JSON 图片结果**（生图接口的 URL / data URI / `b64_json`）由
+   `extractHttpImageRefs`（`extension_http.dart`）按 `ExtensionToolState.imageResultPaths`
+   或自动识别（图片字段名 / 图片扩展名 URL / `data:image`），`ExtensionHub._downloadResponseImages`
+   下载进 `downloads/` 并 `bundle.addImages`（引擎挂成工具消息附件）；下载 URL 的 SSRF 防护 =
+   allowlist 内主机放行、其余拒绝 loopback/私网/link-local。

@@ -656,6 +656,71 @@ void main() {
     expect(app.tools.single.calls, 1);
   });
 
+  test('HTTP API 封装：响应 JSON 里的图片结果自动下载到 downloads/ 并进图像附件通道', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    final pngBytes = <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+    final base = 'http://127.0.0.1:${server.port}';
+    server.listen((request) async {
+      if (request.uri.path == '/img.png') {
+        request.response.headers.set('content-type', 'image/png');
+        request.response.add(pngBytes);
+      } else {
+        request.response.headers.set('content-type', 'application/json');
+        request.response.add(utf8.encode(jsonEncode(<String, Object?>{
+          'request_id': 'req-1',
+          'output': <String, Object?>{
+            'choices': <Object?>[
+              <String, Object?>{
+                'message': <String, Object?>{
+                  'role': 'assistant',
+                  'content': <Object?>[
+                    <String, Object?>{'type': 'image', 'image': '$base/img.png'},
+                  ],
+                },
+              },
+            ],
+          },
+        })));
+      }
+      await request.response.close();
+    });
+    final app = ExtensionApp(
+      id: 'h5',
+      slug: 'wan',
+      name: '万相生图',
+      kind: ExtensionKind.httpApi,
+      url: base,
+      tools: <ExtensionToolState>[
+        ExtensionToolState(
+          name: 'generate',
+          enabled: true,
+          httpMethod: 'POST',
+          urlTemplate: '/generate',
+        ),
+      ],
+    );
+    final hub = hubWith(apps: <ExtensionApp>[app]);
+    final bundle = hub.buildTools(
+      sessionTools: app.offeredModelToolNames,
+      sandbox: root.path,
+    );
+    final result = await bundle.tools.single.call(<String, Object?>{}) as String;
+    expect(result, contains('图片结果已下载 1 张'));
+    expect(result, contains('已作为图像附件附带'));
+    final match = RegExp(r'downloads/\S+\.png').firstMatch(result);
+    expect(match, isNotNull, reason: result);
+    final saved = File('${root.path}/${match!.group(0)}');
+    expect(saved.existsSync(), isTrue);
+    expect(saved.readAsBytesSync(), pngBytes);
+
+    final images = bundle.takeImages();
+    expect(images, hasLength(1));
+    expect(images.single.mimeType, 'image/png');
+    expect(images.single.base64Data, base64Encode(pngBytes));
+    expect(bundle.takeImages(), isEmpty);
+  });
+
   // ---------------------------------------------------- mcp_dart 真实链路
 
   // 用 python 写一个最小 MCP stdio server，验证 mcp_dart 的分帧/握手/翻页/

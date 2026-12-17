@@ -2823,6 +2823,26 @@ class _ExtensionEditorPageState extends State<ExtensionEditorPage> {
               onChanged: (value) => tool.bodyTemplate = value.trim(),
             ),
           ],
+          const SizedBox(height: 6),
+          TextFormField(
+            key: Key('endpoint-image-paths-$index'),
+            initialValue: tool.imageResultPaths.join('\n'),
+            maxLines: 2,
+            style: mono,
+            decoration: const InputDecoration(
+              isDense: true,
+              labelText: '图片结果路径（可空 = 自动识别；一行一个）',
+              hintText: 'output.choices[].message.content[].image',
+              helperText: '响应 JSON 里的图片 URL / base64 路径；命中后自动下载到 downloads/ 并作为图像附件附带',
+            ),
+            onChanged: (value) => setState(() {
+              tool.imageResultPaths = value
+                  .split(RegExp(r'[\n,，]'))
+                  .map((item) => item.trim())
+                  .where((item) => item.isNotEmpty)
+                  .toList();
+            }),
+          ),
         ],
       ),
     );

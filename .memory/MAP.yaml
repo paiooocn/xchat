@@ -5,17 +5,17 @@
 #
 # 生成方式: dart run tool/gen_memory_index.dart
 meta:
-  generated_at: "2026-12-16 15:40"
-  git_sha: "4d8cbd1"
+  generated_at: "2026-12-17 09:31"
+  git_sha: "e30cdef"
   generator: "tool/gen_memory_index.dart"
   module_count: 15
   file_count: 169
-  line_count: 55517
+  line_count: 56085
 
 modules:
   - id: "agent"
     path: "lib/agent"
-    lines: 1979
+    lines: 2187
     deps: ["core", "data", "llm", "models", "pkg.llm_api"]
     files:
       - path: "lib/agent/agent_engine.dart"
@@ -25,7 +25,7 @@ modules:
         lines: 102
         symbols: ["AgentEvent", "AgentRoundStarted", "AgentReasoningDelta", "AgentContentDelta", "AgentToolCallStarted", "AgentToolCallArgumentsDelta", "AgentToolResult", "AgentAssistantCompleted", "AgentContinueDecision", "AgentUsageUpdated", "AgentError", "AgentFinished", "AgentStopped"]
       - path: "lib/agent/mcp/extension_hub.dart"
-        lines: 829
+        lines: 1037
         doc: "扩展应用的运行时：**连接管理 + 把扩展工具注册成 Agent 工具**。"
         symbols: ["ExtensionCallRecord", "ExtensionLive", "ExtensionToolBundle", "ExtensionSyncResult", "ExtensionHub"]
       - path: "lib/agent/mcp/mcp_client.dart"
@@ -227,7 +227,7 @@ modules:
         lines: 77
   - id: "models"
     path: "lib/models"
-    lines: 7720
+    lines: 8060
     deps: ["core"]
     files:
       - path: "lib/models/agent_mode.dart"
@@ -248,13 +248,13 @@ modules:
         doc: "系统提示词的两种配置方式（会话模板）。"
         symbols: ["SystemPromptMode", "Expertise", "sortExpertiseLibrary", "composeExpertisePrompt", "selectedExpertises", "hasUsableExpertiseSelection"]
       - path: "lib/models/extension_app.dart"
-        lines: 952
+        lines: 980
         doc: "扩展应用（外部 API / MCP）的数据模型与**纯逻辑**。"
         symbols: ["ExtensionKind", "ExtensionStatus", "EnvSlot", "HttpParamSpec", "ExtensionToolState", "ExtensionApp", "sanitizeExtensionSlug", "extensionToolModelName", "scanVarRefs", "SlotResolution", "applyVarTemplate", "ExtensionVarMissing", "isSecretLikeField", "dropSecretArguments", "descriptionMentionsSecret", "redactSecrets", "maskSecret"]
       - path: "lib/models/extension_http.dart"
-        lines: 316
+        lines: 568
         doc: "HTTP API 封装的**纯逻辑**：schema 生成、请求构建、host allowlist（I6）。"
-        symbols: ["HttpApiException", "httpToolInputSchema", "httpHostAllowlist", "resolveHttpHeaders", "HttpRequestSpec"]
+        symbols: ["HttpApiException", "httpToolInputSchema", "httpHostAllowlist", "resolveHttpHeaders", "HttpRequestSpec", "HttpImageRef"]
       - path: "lib/models/external_doc.dart"
         lines: 108
         doc: "外部 Markdown 文件（笔记目录之外、用户磁盘上的 `.md`）。"
@@ -263,7 +263,7 @@ modules:
         lines: 266
         symbols: ["UrlMatcher", "ExtractScript"]
       - path: "lib/models/http_api_doc_import.dart"
-        lines: 525
+        lines: 585
         doc: "**从接入文档创建 HTTP API 封装**（纯逻辑）。"
         symbols: ["HttpDocSecret", "HttpApiDocImport", "parseHttpApiDoc"]
       - path: "lib/models/mcp_config_import.dart"
@@ -477,7 +477,7 @@ modules:
         symbols: ["ApprovalRequest", "ApprovalCenter"]
   - id: "ui.pages"
     path: "lib/ui/pages"
-    lines: 16854
+    lines: 16874
     deps: ["agent", "agent.tools", "app", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.theme", "ui.widgets", "util"]
     files:
       - path: "lib/ui/pages/archive_page.dart"
@@ -490,7 +490,7 @@ modules:
         lines: 431
         symbols: ["ExpertisePage", "ExpertiseEditPage"]
       - path: "lib/ui/pages/extensions_page.dart"
-        lines: 3731
+        lines: 3751
         symbols: ["ExtensionsPage", "ExtensionDetailView", "ExtensionDetailPage", "ExtensionEditorPage", "showHttpApiDocAgentPromptDialog"]
       - path: "lib/ui/pages/font_test_page.dart"
         lines: 219
@@ -675,11 +675,11 @@ tests:
     lines: 250
     cases: 22
   - path: "test/extension_http_test.dart"
-    lines: 294
-    cases: 10
+    lines: 486
+    cases: 16
   - path: "test/extension_hub_test.dart"
-    lines: 766
-    cases: 23
+    lines: 831
+    cases: 24
   - path: "test/extensions_page_test.dart"
     lines: 541
     cases: 9
@@ -705,8 +705,8 @@ tests:
     lines: 215
     cases: 5
   - path: "test/http_api_doc_import_test.dart"
-    lines: 232
-    cases: 9
+    lines: 339
+    cases: 11
   - path: "test/index_repository_test.dart"
     lines: 68
     cases: 3

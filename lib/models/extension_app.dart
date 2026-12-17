@@ -158,7 +158,19 @@ const List<String> kHttpParamLocations = <String>[
 ];
 
 /// HTTP 参数类型（生成 JSON Schema 用）。
-const List<String> kHttpParamTypes = <String>['string', 'integer', 'number', 'boolean'];
+/// `object` / `array` 用于 body 里的嵌套结构（如 `input: {messages: [...]}`）——
+/// 必须保持 JSON 对象/数组原样发出，不能序列化成字符串。
+const List<String> kHttpParamTypes = <String>[
+  'string',
+  'integer',
+  'number',
+  'boolean',
+  'object',
+  'array',
+];
+
+/// 该参数类型是嵌套的 JSON 容器（对象 / 数组）。
+bool isJsonContainerParamType(String type) => type == 'object' || type == 'array';
 
 /// 支持的 HTTP 方法（固定列表，模型不能改）。
 const List<String> kHttpMethods = <String>['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'];
@@ -254,8 +266,10 @@ class ExtensionToolState {
     this.urlTemplate = '',
     List<HttpParamSpec>? params,
     this.bodyTemplate = '',
+    List<String>? imageResultPaths,
   })  : inputSchema = inputSchema ?? const <String, Object?>{},
-        params = params ?? <HttpParamSpec>[];
+        params = params ?? <HttpParamSpec>[],
+        imageResultPaths = imageResultPaths ?? <String>[];
 
   /// server 侧原名（模型看到的是 [ExtensionApp.modelToolName] 清洗后的名字）。
   /// HTTP 封装的接口名由用户在编辑器里改，所以不是 final。
@@ -290,6 +304,11 @@ class ExtensionToolState {
   List<HttpParamSpec> params;
   String bodyTemplate;
 
+  /// HTTP API 封装：响应 JSON 里图片结果的字段路径（可空 = 自动识别常见图片字段；
+  /// 支持 `output.choices[].message.content[].image` 这种数组展开写法）。
+  /// 命中后宿主自动下载到沙箱 `downloads/` 并挂成工具消息的图像附件。
+  List<String> imageResultPaths;
+
   /// 该工具是不是一个 HTTP 接口定义。
   bool get isHttpEndpoint => urlTemplate.trim().isNotEmpty;
 
@@ -307,6 +326,7 @@ class ExtensionToolState {
     String? urlTemplate,
     List<HttpParamSpec>? params,
     String? bodyTemplate,
+    List<String>? imageResultPaths,
   }) =>
       ExtensionToolState(
         name: name ?? this.name,
@@ -322,6 +342,7 @@ class ExtensionToolState {
         urlTemplate: urlTemplate ?? this.urlTemplate,
         params: params ?? this.params,
         bodyTemplate: bodyTemplate ?? this.bodyTemplate,
+        imageResultPaths: imageResultPaths ?? this.imageResultPaths,
       );
 
   Map<String, Object?> toJson() => pruneNulls(<String, Object?>{
@@ -338,6 +359,11 @@ class ExtensionToolState {
         if (_hasHttpFields) 'url': urlTemplate.trim(),
         if (params.isNotEmpty) 'params': params.map((param) => param.toJson()).toList(),
         if (bodyTemplate.trim().isNotEmpty) 'body': bodyTemplate.trim(),
+        if (imageResultPaths.isNotEmpty)
+          'image_paths': imageResultPaths
+              .map((path) => path.trim())
+              .where((path) => path.isNotEmpty)
+              .toList(),
       });
 
   /// 是否有 HTTP 封装字段需要落盘（MCP 工具恒为 false ⇒ 旧文件字节不变）。
@@ -345,6 +371,7 @@ class ExtensionToolState {
       urlTemplate.trim().isNotEmpty ||
       params.isNotEmpty ||
       bodyTemplate.trim().isNotEmpty ||
+      imageResultPaths.isNotEmpty ||
       httpMethod.trim().toUpperCase() != 'GET';
 
   static ExtensionToolState? fromJson(Object? value) {
@@ -368,6 +395,7 @@ class ExtensionToolState {
         for (final entry in asList(json['params'])) ?HttpParamSpec.fromJson(entry),
       ],
       bodyTemplate: asString(json['body']) ?? '',
+      imageResultPaths: asStringList(json['image_paths']),
     );
   }
 }

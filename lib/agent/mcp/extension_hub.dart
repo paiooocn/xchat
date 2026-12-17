@@ -509,6 +509,7 @@ class ExtensionHub extends ChangeNotifier {
             secrets: secrets,
             started: started,
             sandbox: sandbox,
+            bundle: bundle,
           );
         }
         try {
@@ -568,6 +569,7 @@ class ExtensionHub extends ChangeNotifier {
     required Map<String, String> secrets,
     required DateTime started,
     required String sandbox,
+    required ExtensionToolBundle bundle,
   }) async {
     final client = http.Client();
     try {
@@ -607,7 +609,21 @@ class ExtensionHub extends ChangeNotifier {
             : '[已保存二进制响应 $contentType：$saved（${response.bodyBytes.length} 字节）]';
       }
       final raw = utf8.decode(response.bodyBytes, allowMalformed: true);
-      final text = redactSecrets(raw, secrets);
+      // JSON 响应里的图片结果（生图接口的 URL / base64）：宿主直接下载进沙箱
+      // `downloads/`，并放进图像附件通道（引擎挂到工具消息上）。
+      final imageNote = ok
+          ? await _downloadResponseImages(
+              app: app,
+              tool: tool,
+              responseText: raw,
+              sandbox: sandbox,
+              client: client,
+              bundle: bundle,
+              secrets: secrets,
+            )
+          : '';
+      final combined = imageNote.isEmpty ? raw : '$imageNote\n$raw';
+      final text = redactSecrets(combined, secrets);
       tool.calls += 1;
       _record(
         app,
@@ -668,11 +684,198 @@ class ExtensionHub extends ChangeNotifier {
     if (type == 'image/jpeg' || type == 'image/jpg') return 'jpg';
     if (type == 'image/webp') return 'webp';
     if (type == 'image/gif') return 'gif';
+    if (type == 'image/bmp') return 'bmp';
+    if (type == 'image/avif') return 'avif';
     if (type == 'image/svg+xml') return 'svg';
     if (type == 'application/pdf') return 'pdf';
     if (type.contains('zip')) return 'zip';
     if (type.contains('csv')) return 'csv';
     return 'bin';
+  }
+
+  /// 响应 JSON 里的图片结果：URL / data URI / base64 → 下载到 `downloads/` +
+  /// 放进 [ExtensionToolBundle] 的图像 outbox。返回给模型的一行摘要（无图返回空串）。
+  Future<String> _downloadResponseImages({
+    required ExtensionApp app,
+    required ExtensionToolState tool,
+    required String responseText,
+    required String sandbox,
+    required http.Client client,
+    required ExtensionToolBundle bundle,
+    required Map<String, String> secrets,
+  }) async {
+    final refs = extractHttpImageRefs(responseText, paths: tool.imageResultPaths);
+    if (refs.isEmpty) return '';
+    final saved = <String>[];
+    final failures = <String>[];
+    var seq = 0;
+    for (final ref in refs) {
+      seq++;
+      final sourceLabel = ref.isBase64
+          ? 'base64'
+          : (Uri.tryParse(ref.value)?.host ?? 'URL');
+      try {
+        List<int>? bytes;
+        var mime = ref.mimeType;
+        if (ref.isBase64) {
+          bytes = base64Decode(ref.value);
+        } else {
+          final uri = Uri.tryParse(ref.value);
+          if (uri == null || !_isAllowedImageUrl(app, uri)) {
+            failures.add('${_clipForNote(ref.value)}（主机不允许或地址无效）');
+            continue;
+          }
+          final resp = await client
+              .get(uri)
+              .timeout(Duration(seconds: app.callTimeoutSeconds));
+          if (resp.statusCode < 200 || resp.statusCode >= 300) {
+            failures.add('${_clipForNote(ref.value)}（HTTP ${resp.statusCode}）');
+            continue;
+          }
+          bytes = resp.bodyBytes;
+          final contentType = (resp.headers['content-type'] ?? '').split(';').first.trim();
+          if (contentType.isNotEmpty) mime = contentType;
+        }
+        if (bytes == null || bytes.isEmpty) {
+          failures.add('${_clipForNote(ref.value)}（空内容）');
+          continue;
+        }
+        mime = _normalizeImageMime(mime, bytes, ref.isBase64 ? '' : ref.value);
+        if (mime.isEmpty) {
+          failures.add('${_clipForNote(ref.value)}（不是图片）');
+          continue;
+        }
+        final rel = await _saveBinaryResponse(
+          sandbox: sandbox,
+          toolName: '${tool.name}-image',
+          contentType: mime,
+          bytes: bytes,
+          seq: seq,
+        );
+        if (rel == null) {
+          failures.add('${_clipForNote(ref.value)}（保存失败）');
+          continue;
+        }
+        saved.add('- $rel（$mime，${bytes.length} 字节，来源 $sourceLabel）');
+        bundle.addImages(<McpContent>[
+          McpContent(
+            kind: 'image',
+            mimeType: mime,
+            base64Data: base64Encode(bytes),
+          ),
+        ]);
+      } catch (error) {
+        failures.add(
+          '${_clipForNote(ref.isBase64 ? 'base64 图片' : ref.value)}'
+          '（${redactSecrets('$error', secrets)}）',
+        );
+      }
+    }
+    if (saved.isEmpty && failures.isEmpty) return '';
+    final buffer = StringBuffer();
+    if (saved.isNotEmpty) {
+      buffer.writeln('[图片结果已下载 ${saved.length} 张（已作为图像附件附带）]');
+      for (final line in saved) {
+        buffer.writeln(line);
+      }
+    }
+    if (failures.isNotEmpty) {
+      buffer.writeln('[图片下载失败 ${failures.length} 张：${failures.join('；')}]');
+    }
+    return buffer.toString().trim();
+  }
+
+  static String _clipForNote(String value) {
+    final text = value.trim();
+    return text.length <= 100 ? text : '${text.substring(0, 100)}…';
+  }
+
+  /// 图片下载只允许 http/https；允许 allowlist 内主机（含本地测试服务器），
+  /// 其余主机拒绝 loopback / 私网 / link-local（挡 SSRF）。
+  static bool _isAllowedImageUrl(ExtensionApp app, Uri uri) {
+    if (uri.scheme != 'http' && uri.scheme != 'https') return false;
+    final host = uri.host.toLowerCase();
+    if (host.isEmpty) return false;
+    if (httpHostAllowlist(app).contains(host)) return true;
+    if (host == 'localhost' || host == '::1' || host.endsWith('.localhost')) return false;
+    if (host.contains(':')) {
+      if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80')) {
+        return false;
+      }
+      return true;
+    }
+    final parts = host.split('.');
+    if (parts.length == 4) {
+      final nums = <int>[];
+      for (final part in parts) {
+        final n = int.tryParse(part);
+        if (n == null || n < 0 || n > 255) return true; // 不是 IPv4 字面量
+        nums.add(n);
+      }
+      final a = nums[0];
+      final b = nums[1];
+      if (a == 0 || a == 10 || a == 127) return false;
+      if (a == 169 && b == 254) return false;
+      if (a == 192 && b == 168) return false;
+      if (a == 172 && b >= 16 && b <= 31) return false;
+    }
+    return true;
+  }
+
+  static String _imageMimeFromMagic(List<int> bytes) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return 'image/gif';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    if (bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D) {
+      return 'image/bmp';
+    }
+    return '';
+  }
+
+  static String _normalizeImageMime(String mime, List<int> bytes, String url) {
+    final magic = _imageMimeFromMagic(bytes);
+    if (magic.isNotEmpty) return magic;
+    final lowered = mime.trim().toLowerCase();
+    if (lowered.startsWith('image/')) return lowered;
+    const byExt = <String, String>{
+      'png': 'image/png',
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'webp': 'image/webp',
+      'gif': 'image/gif',
+      'bmp': 'image/bmp',
+      'svg': 'image/svg+xml',
+      'avif': 'image/avif',
+    };
+    final uri = Uri.tryParse(url);
+    final path = uri?.path ?? '';
+    final dot = path.lastIndexOf('.');
+    if (dot < 0) return '';
+    return byExt[path.substring(dot + 1).toLowerCase()] ?? '';
   }
 
   /// 把二进制响应存进 `<sandbox>/downloads/`，返回沙箱相对路径（失败返回 null）。
@@ -681,14 +884,19 @@ class ExtensionHub extends ChangeNotifier {
     required String toolName,
     required String contentType,
     required List<int> bytes,
+    int seq = 0,
   }) async {
     try {
       final dir = Directory(p.join(sandbox, 'downloads'));
       await dir.create(recursive: true);
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final safeName = toolName.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
+      final suffix = seq > 0 ? '-$seq' : '';
       final file = File(
-        p.join(dir.path, '$safeName-$stamp.${_extensionForContentType(contentType)}'),
+        p.join(
+          dir.path,
+          '$safeName-$stamp$suffix.${_extensionForContentType(contentType)}',
+        ),
       );
       await file.writeAsBytes(bytes, flush: true);
       return 'downloads/${p.basename(file.path)}';
