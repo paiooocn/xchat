@@ -81,6 +81,22 @@ final ButtonStyle _brandRowIconStyle = IconButton.styleFrom(
   visualDensity: VisualDensity.compact,
 );
 
+/// 会话在「最近会话」/ 会话页顶栏里的展示标题：
+/// 归属项目的会话显示 `{会话标题} - {项目}`；全局会话（无项目 / 项目条目缺失）
+/// 只显示 `{会话标题}`。
+String sessionDisplayTitle(
+  Session session,
+  AppState state, {
+  String unnamed = '(未命名会话)',
+}) {
+  final base = session.title.isNotEmpty ? session.title : unnamed;
+  final projectId = session.projectId;
+  if (projectId.isEmpty) return base;
+  final name = state.projectById(projectId)?.name.trim() ?? '';
+  if (name.isEmpty) return base;
+  return '$base - $name';
+}
+
 /// 批量归档的范围键：「全局会话」段 vs 某个项目组（各有一套独立的开关与选中集）。
 const String _batchGlobalScope = 'global';
 String _batchProjectScope(String projectId) => 'project:$projectId';
@@ -764,6 +780,7 @@ class _HomePageState extends State<HomePage> {
                           setState(() => _globalSessionsExpanded = expanded);
                           _saveGlobalExpanded(expanded);
                         },
+                        recentSessionCount: state.config.recentSessionCount,
                         onRefreshSessions: _refreshSessions,
                         onRefreshNotes: _refreshNotes,
                         refreshingSessions: _refreshingSessions,
@@ -847,6 +864,7 @@ class _HomePageState extends State<HomePage> {
                         setState(() => _globalSessionsExpanded = expanded);
                         _saveGlobalExpanded(expanded);
                       },
+                      recentSessionCount: state.config.recentSessionCount,
                       onRefreshSessions: _refreshSessions,
                       onRefreshNotes: _refreshNotes,
                       refreshingSessions: _refreshingSessions,
@@ -1657,7 +1675,7 @@ class _MobileChatPageState extends State<_MobileChatPage> {
       final controller = state.controllerFor(session.id);
       return Scaffold(
         appBar: AppBar(
-          title: Text(session.title.isNotEmpty ? session.title : '任务式会话'),
+          title: Text(sessionDisplayTitle(session, state, unnamed: '任务式会话')),
         ),
         body: TaskListView(
           session: session,
@@ -1669,7 +1687,11 @@ class _MobileChatPageState extends State<_MobileChatPage> {
     final controller = session == null ? null : state.controllerFor(session.id);
     return Scaffold(
       appBar: AppBar(
-        title: Text(session?.title.isNotEmpty == true ? session!.title : '会话'),
+        title: Text(
+          session == null
+              ? '会话'
+              : sessionDisplayTitle(session, state, unnamed: '会话'),
+        ),
         actions: [
           IconButton(
             tooltip: '会话信息 / 模型 / 思考设置',
@@ -1803,6 +1825,7 @@ class _Sidebar extends StatelessWidget {
     required this.onSearchChanged,
     required this.globalSessionsExpanded,
     required this.onGlobalExpandedChanged,
+    required this.recentSessionCount,
     required this.onRefreshSessions,
     required this.refreshingSessions,
     required this.tab,
@@ -1858,6 +1881,9 @@ class _Sidebar extends StatelessWidget {
 
   final bool globalSessionsExpanded;
   final void Function(bool expanded) onGlobalExpandedChanged;
+
+  /// 「最近会话」下拉菜单显示的会话数（0 = 不显示；设置页可改）。
+  final int recentSessionCount;
 
   /// Re-lists sessions from disk (manual refresh button in the header).
   final VoidCallback onRefreshSessions;
@@ -2014,6 +2040,16 @@ class _Sidebar extends StatelessWidget {
       for (final p in projects) ...p.tags.where((t) => t.trim().isNotEmpty),
     }.toList()
       ..sort();
+
+    // 「最近会话」：最近使用的 n 个会话（含全局与项目会话），按更新时间倒序。
+    // 搜索时隐藏（搜索结果才是主角）；标签筛选仍生效（与其余列表同一口径）。
+    final recentCount =
+        recentSessionCount < 0 ? 0 : recentSessionCount;
+    final recentSessions = (List<Session>.of(taggedSessions)
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)))
+        .take(recentCount)
+        .toList();
+    final showRecent = !searchActive && recentSessions.isNotEmpty;
     return ListView(
       // Keep the trailing rows clear of the floating「新建会话」button.
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -2081,6 +2117,26 @@ class _Sidebar extends StatelessWidget {
                   ),
               ],
             ),
+          ),
+        // ---- 最近会话（下拉菜单：只看工作状态 + 点击打开会话）---------
+        if (showRecent)
+          ExpansionTile(
+            key: const PageStorageKey('sidebar-recent-sessions'),
+            initiallyExpanded: false,
+            tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+            childrenPadding: const EdgeInsets.only(left: 4),
+            leading: const Icon(Icons.history, size: 20),
+            title: const Text('最近会话'),
+            children: [
+              for (final session in recentSessions)
+                _RecentSessionTile(
+                  session: session,
+                  title: sessionDisplayTitle(session, context.read<AppState>()),
+                  selected: session.id == selectedId,
+                  running: runningIds.contains(session.id),
+                  onTap: () => onSelect(session.id),
+                ),
+            ],
           ),
         // ---- 全局会话 ------------------------------------------------
         ExpansionTile(
@@ -2493,6 +2549,65 @@ class _ProjectGroup extends StatelessWidget {
             child: Text('暂无会话', style: TextStyle(color: Colors.grey)),
           ),
       ],
+    );
+  }
+}
+
+/// 「最近会话」下拉菜单里的一行。
+///
+/// 只提供两件事：会话是否在工作的状态（运行中 = 转圈，空闲 = 对话图标）、
+/// 点击打开会话。会话的更多操作 / 批量归档 / 标签等都不在这里开放。
+class _RecentSessionTile extends StatelessWidget {
+  const _RecentSessionTile({
+    required this.session,
+    required this.title,
+    required this.selected,
+    required this.running,
+    required this.onTap,
+  });
+
+  final Session session;
+
+  /// 已按 `{会话标题} - {项目}`（全局会话只有标题）拼好的展示名。
+  final String title;
+  final bool selected;
+  final bool running;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final status = running
+        ? SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: theme.colorScheme.primary,
+            ),
+          )
+        : Icon(
+            Icons.chat_bubble_outline,
+            size: 20,
+            color: theme.colorScheme.onSurfaceVariant,
+          );
+    return ListTile(
+      key: Key('recent-session-${session.id}'),
+      dense: true,
+      visualDensity: VisualDensity.compact,
+      minVerticalPadding: 0,
+      selected: selected,
+      contentPadding: const EdgeInsets.only(left: 24, right: 8),
+      leading: Tooltip(
+        message: running ? '正在工作' : '空闲',
+        child: status,
+      ),
+      title: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      onTap: onTap,
     );
   }
 }
@@ -3767,7 +3882,7 @@ class _Header extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    session.title.isNotEmpty ? session.title : '(未命名会话)',
+                    sessionDisplayTitle(session, context.watch<AppState>()),
                     style: Theme.of(context).textTheme.titleMedium,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

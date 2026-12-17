@@ -29,6 +29,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   final _editor = TextEditingController();
   final _limit = TextEditingController();
+  final _recentSessions = TextEditingController();
   final _maxAttachment = TextEditingController();
   final _maxFileAttachment = TextEditingController();
   final _noteAutoSave = TextEditingController();
@@ -46,6 +47,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final config = context.read<AppState>().config;
     _editor.text = config.editorCommand;
     _limit.text = config.defaultToolCallsLimit.toString();
+    _recentSessions.text = config.recentSessionCount.toString();
     _maxAttachment.text = _mbText(config.maxAttachmentBytes);
     _maxFileAttachment.text = _mbText(config.maxFileAttachmentBytes);
     _noteAutoSave.text = config.noteAutoSaveSeconds.toString();
@@ -61,6 +63,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     _editor.dispose();
     _limit.dispose();
+    _recentSessions.dispose();
     _maxAttachment.dispose();
     _maxFileAttachment.dispose();
     _noteAutoSave.dispose();
@@ -89,6 +92,9 @@ class _SettingsPageState extends State<SettingsPage> {
     final config = state.config;
     config.editorCommand = _editor.text.trim();
     config.defaultToolCallsLimit = int.tryParse(_limit.text.trim()) ?? 0;
+    config.recentSessionCount =
+        (int.tryParse(_recentSessions.text.trim()) ?? kDefaultRecentSessionCount)
+            .clamp(kMinRecentSessionCount, kMaxRecentSessionCount);
     config.maxAttachmentBytes = _parseMb(
       _maxAttachment.text,
       fallback: kDefaultMaxAttachmentBytes,
@@ -229,6 +235,17 @@ class _SettingsPageState extends State<SettingsPage> {
             controller: _limit,
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(labelText: '默认工具调用上限（0=不允许调用工具）'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _recentSessions,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: '侧栏「最近会话」数量（0=不显示）',
+              helperText: '边栏「全局会话」上方的下拉菜单列出最近使用的 n 个会话'
+                  '（含全局与项目会话；默认 5，可填 0–50）',
+              helperMaxLines: 2,
+            ),
           ),
           const SizedBox(height: 12),
           TextField(

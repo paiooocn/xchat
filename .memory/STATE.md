@@ -1,5 +1,57 @@
 # STATE — 进度交接
 
+## 2026-12-10 · release: v0.10.9
+
+- 版号 `dist/bump_version.sh -m 0.10.9 -c` → **0.10.9+1**（`pubspec.yaml` +
+  `lib/core/app_version.dart`）。
+- 本批含：边栏「最近会话」下拉菜单（数量可配 `recent_session_count`，默认 5）+
+  最近会话 / 会话页顶栏标题统一为 `{会话标题} - {项目}`（全局会话仅标题）。
+- 已提交、打 annotated tag `v0.10.9` 并推送 `origin main` + tag
+  （tag 推送触发 android / linux-deb / windows 三个 build workflow 与 `publish-gitcode`）。
+
+## 2026-12-10 · 最近会话 / 会话页顶栏标题改为 `{会话标题} - {项目}`
+
+- `lib/ui/pages/home_page.dart` 新增顶层函数 `sessionDisplayTitle(session, state,
+  {unnamed})`：归属项目的会话 = `{会话标题} - {项目名}`（`AppState.projectById`，
+  项目不存在 / 名字为空 / 无项目 → 只显示标题 = 全局会话口径；标题为空用 `unnamed`）。
+- 应用点：`_RecentSessionTile`（新增 `title` 入参，由 `_sessionList` 传
+  `sessionDisplayTitle(session, context.read<AppState>())`）、`_Header` 首行标题
+  （`context.watch<AppState>()`，对项目改名即时生效）、`_MobileChatPageState` AppBar
+  标题（普通会话 `unnamed: '会话'` / 任务列表 `unnamed: '任务式会话'`）。
+- 未改：侧栏会话行（`_SessionTile`）、任务会话里的 `TaskChatHeader`、侧栏「更多操作」
+  里的重命名提示等。
+- `FEATURES.md`（聊天面板行 / 最近会话行）、`.memory/STATE.md`。
+- 验证：`flutter analyze --no-pub lib test`；`flutter test --no-pub
+  test/sidebar_search_test.dart test/sidebar_batch_archive_test.dart
+  test/home_flow_test.dart test/mobile_home_test.dart`；真机：项目会话在最近会话与会话页
+  顶栏显示「标题 - 项目」，全局会话只显示标题。
+
+## 2026-12-10 · 边栏「最近会话」下拉菜单（全局会话上方，数量可配）
+
+- **需求**：边栏「全局会话」上方加「最近会话」下拉菜单（ExpansionTile，默认折叠），
+  链接最近使用的 n 个会话（全局 / 项目会话都算），默认 5 个、设置页可改；
+  每行**只有工作状态 + 点击打开会话**，不开放更多操作 / 批量归档。
+- 做了什么：
+  - `lib/models/app_config.dart`：`kDefaultRecentSessionCount = 5`（min 0 / max 50）+
+    `AppConfig.recentSessionCount`（JSON `recent_session_count`，clamp 0–50）。
+  - `lib/ui/pages/settings_page.dart`：「默认参数」新增「侧栏「最近会话」数量（0=不显示）」
+    输入框（`_recentSessions` 控制器，`_save` 写回并 clamp）。
+  - `lib/ui/pages/home_page.dart`：`_Sidebar` 新增 `recentSessionCount`（两个调用点传
+    `state.config.recentSessionCount`）；`_sessionList` 在全局会话 `ExpansionTile`
+    之前插入「最近会话」`ExpansionTile`（`PageStorageKey('sidebar-recent-sessions')`，
+    折叠列表来自 `taggedSessions` 按 `updatedAt` 倒序取 n；搜索激活或无会话时不显示）。
+    新增 `_RecentSessionTile`（键 `recent-session-<id>`：运行中转圈 / 空闲对话图标 +
+    Tooltip「正在工作 / 空闲」+ 标题，仅 `onTap` → `onSelect`；无菜单 / 无复选框 / 无标签）。
+  - `FEATURES.md`：§7 新增「最近会话」行；顺手修正扩展应用行里过时的
+    「模板页/向导的扩展应用工具分组」文案。
+- **怎么验证**：`flutter analyze --no-pub lib test`；`flutter test --no-pub
+  test/sidebar_search_test.dart test/sidebar_batch_archive_test.dart
+  test/home_flow_test.dart test/home_quick_config_test.dart`；
+  真机：有会话时边栏全局会话上方出现「最近会话 ▾」→ 展开看到最近 n 个（跨项目），
+  运行中的行是转圈；设置页改数量为 0 后该下拉消失。
+- **下一步 / 遗留**：未改版号、未提交；折叠状态不持久化（PageStorageKey 仅页面内保持）；
+  展开某行后不会自动收起列表；「最近使用」按 `updatedAt`（不是「最后打开」时间）。
+
 ## 2026-12-10 · 扩展应用工具只能从会话页选（移出模板页 / 设置页的选择区）
 
 - **规则**：扩展应用（外部 API / MCP）提供的工具**只**从会话页「扩展应用」胶囊或
