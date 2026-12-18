@@ -392,6 +392,8 @@ class AppState extends ChangeNotifier {
     if (app.isNotEmpty) await extensionHub.disconnect(app.first);
     extensionHub.apps = extensionHub.apps.where((item) => item.id != id).toList();
     await persistExtensions();
+    // 脚本化接口的脚本文件随扩展一起清理（失败不影响删除）。
+    await extensionRepository.deleteScripts(id);
     notifyListeners();
   }
 

@@ -16,9 +16,13 @@ import 'package:http/http.dart' as http;
 import 'package:llm_api/llm_api.dart' as llm;
 import 'package:path/path.dart' as p;
 
+import '../../core/python_runtime.dart';
 import '../../data/extension_repository.dart';
 import '../../models/extension_app.dart';
 import '../../models/extension_http.dart';
+import '../../models/extension_script.dart';
+import '../../models/proxy_config.dart';
+import 'extension_script_runner.dart';
 import 'mcp_client.dart';
 
 /// 一次扩展工具调用的记录（详情面板「最近调用」）。
@@ -95,6 +99,13 @@ class ExtensionToolBundle {
     _pendingImages.clear();
     return out;
   }
+
+  /// 脚本化接口（`preprocess` / `script`）运行脚本所需的 Python 运行时与 pip 配置。
+  PythonRuntime? pythonRuntime;
+  ProxyConfig? proxy;
+  List<String> pipIndexes = const <String>[];
+  List<String> pythonExtraPaths = const <String>[];
+  String? pipCacheDir;
 
   bool get isEmpty => tools.isEmpty;
 }
@@ -453,8 +464,18 @@ class ExtensionHub extends ChangeNotifier {
     required Iterable<String> sessionTools,
     required String sandbox,
     String? sessionId,
+    PythonRuntime? pythonRuntime,
+    ProxyConfig? proxy,
+    List<String> pipIndexes = const <String>[],
+    List<String> pythonExtraPaths = const <String>[],
+    String? pipCacheDir,
   }) {
-    final bundle = ExtensionToolBundle();
+    final bundle = ExtensionToolBundle()
+      ..pythonRuntime = pythonRuntime
+      ..proxy = proxy
+      ..pipIndexes = pipIndexes
+      ..pythonExtraPaths = pythonExtraPaths
+      ..pipCacheDir = pipCacheDir;
     final wanted = sessionTools.toSet();
     for (final app in apps) {
       if (!isUsable(app)) continue;
@@ -464,10 +485,12 @@ class ExtensionHub extends ChangeNotifier {
         if (!wanted.contains(model)) continue;
         if (sessionId != null && isSessionToolDisabled(sessionId, model)) continue;
         bundle.tools.add(_makeTool(app, tool, model, sandbox, bundle));
+        // A6：脚本化接口与普通接口一样，跟随工具审批等级（tool.approvalLevel ?? 扩展默认）。
         bundle.approvalDefaults[model] = tool.approvalLevel ?? app.approvalDefault;
         bundle.approvalNotes[model] = '来自扩展「${app.name}」（${app.kind.label}）· '
             '该调用会访问外部服务。鉴权由宿主注入：'
-            '密钥不在参数里、不进会话记录、也不发给模型。';
+            '密钥不在参数里、不进会话记录、也不发给模型。'
+            '${app.kind == ExtensionKind.httpApi && tool.isScripted ? '该工具会运行本地 Python 脚本（脚本可读写会话沙箱）。' : ''}';
       }
     }
     return bundle;
@@ -501,6 +524,18 @@ class ExtensionHub extends ChangeNotifier {
         final dropped = dropSecretArguments(arguments);
         final started = DateTime.now();
         if (app.kind == ExtensionKind.httpApi) {
+          if (tool.isScripted) {
+            return _callHttpScript(
+              app: app,
+              tool: tool,
+              arguments: dropped,
+              resolution: current,
+              secrets: secrets,
+              started: started,
+              sandbox: sandbox,
+              bundle: bundle,
+            );
+          }
           return _callHttp(
             app: app,
             tool: tool,
@@ -655,6 +690,193 @@ class ExtensionHub extends ChangeNotifier {
       return '扩展「${app.name}」调用失败：$message';
     } finally {
       client.close();
+    }
+  }
+
+  /// 脚本化 HTTP 接口（A1–A6）：`preprocess` 脚本只变换参数（宿主仍按
+  /// `buildHttpRequestSpec` 校验 + allowlist + 发请求）；`script` 脚本自己完成调用
+  /// （可多步 / 轮询）。密钥只经环境变量注入、输出一律脱敏；审批等级跟随工具配置。
+  Future<String> _callHttpScript({
+    required ExtensionApp app,
+    required ExtensionToolState tool,
+    required Map<String, Object?> arguments,
+    required SlotResolution resolution,
+    required Map<String, String> secrets,
+    required DateTime started,
+    required String sandbox,
+    required ExtensionToolBundle bundle,
+  }) async {
+    final label = '${app.name} · ${tool.name}';
+    final runtime = bundle.pythonRuntime;
+    if (runtime == null) {
+      const message = '未检测到可用的 Python 3 解释器，无法执行脚本化接口（内置 Python 仅桌面端提供）';
+      _record(app, label, false, message, started, 0, secrets);
+      return '扩展「${app.name}」调用失败：$message';
+    }
+    try {
+      final libDir = await repository.ensureScriptLib();
+      final scriptName = extensionToolScriptFileName(tool);
+      final source = await repository.readScript(app.id, scriptName);
+      if (source == null || source.trim().isEmpty) {
+        final message = '找不到脚本文件 extensions/scripts/${app.id}/$scriptName'
+            '（请在扩展编辑器里填写并保存脚本）';
+        _record(app, label, false, message, started, 0, secrets);
+        return '扩展「${app.name}」调用失败：$message';
+      }
+      final env = runtime.childEnvironment(
+        proxy: bundle.proxy,
+        pipIndexes: bundle.pipIndexes,
+        extraPaths: <String>[libDir, ...bundle.pythonExtraPaths],
+        pipCacheDir: bundle.pipCacheDir,
+      )..addAll(extensionScriptEnvVars(
+          app: app,
+          tool: tool,
+          resolution: resolution,
+          sandbox: sandbox,
+        ));
+      final run = await runExtensionScript(
+        python: runtime,
+        scriptSource: source,
+        args: arguments,
+        environment: env,
+        workingDirectory: sandbox,
+        timeout: Duration(seconds: app.callTimeoutSeconds),
+      );
+      if (run.timedOut) {
+        final message = '脚本执行超时（${app.callTimeoutSeconds}s）';
+        _record(app, label, false, message, started, 0, secrets);
+        return '扩展「${app.name}」脚本执行失败：$message';
+      }
+      if (run.startError.isNotEmpty) {
+        final message = redactSecrets(run.startError, secrets);
+        _record(app, label, false, message, started, 0, secrets);
+        return '扩展「${app.name}」脚本执行失败：$message';
+      }
+      if (run.exitCode != 0) {
+        final tail = _clipScriptOutput(
+          run.stderr.trim().isNotEmpty ? run.stderr : run.stdout,
+        );
+        final raw = '脚本退出码 ${run.exitCode}${tail.isEmpty ? '' : '：$tail'}';
+        final message = redactSecrets(raw, secrets);
+        _record(app, label, false, message, started, _countRedactions(raw, message, secrets), secrets);
+        return '扩展「${app.name}」脚本执行失败：$message';
+      }
+      if (tool.execMode == kExtExecPreprocess) {
+        final Map<String, Object?> mapped;
+        try {
+          mapped = parsePreprocessScriptOutput(run.stdout);
+        } catch (error) {
+          final message = redactSecrets('$error', secrets);
+          _record(app, label, false, message, started, 0, secrets);
+          return '扩展「${app.name}」调用失败：$message';
+        }
+        // A2：预处理后的参数沿用同一套校验 / allowlist / 请求构建（宿主发请求）。
+        return await _callHttp(
+          app: app,
+          tool: tool,
+          arguments: mapped,
+          resolution: resolution,
+          secrets: secrets,
+          started: started,
+          sandbox: sandbox,
+          bundle: bundle,
+        );
+      }
+      // script 直调：解析协议输出（text / images / files）。
+      final out = parseScriptToolOutput(run.stdout);
+      final images = <McpContent>[];
+      for (final image in out.images) {
+        images.add(McpContent(
+          kind: 'image',
+          mimeType: image.mimeType,
+          base64Data: image.base64Data,
+        ));
+      }
+      if (images.isNotEmpty) bundle.addImages(images);
+      final savedFiles = <String>[];
+      final fileFailures = <String>[];
+      for (final file in out.files) {
+        try {
+          final bytes = base64Decode(file.base64Data.replaceAll(RegExp(r'\s+'), ''));
+          final saved = await _saveScriptFile(
+            sandbox: sandbox,
+            name: file.name,
+            bytes: bytes,
+          );
+          if (saved == null) {
+            fileFailures.add('${file.name}（保存失败）');
+          } else {
+            savedFiles.add('- $saved（${bytes.length} 字节）');
+          }
+        } catch (error) {
+          fileFailures.add('${file.name}（${redactSecrets('$error', secrets)}）');
+        }
+      }
+      final buffer = StringBuffer();
+      if (out.text.trim().isNotEmpty) buffer.writeln(out.text.trim());
+      if (images.isNotEmpty) buffer.writeln('[图片 ${images.length} 张：已作为图像附件附带]');
+      if (savedFiles.isNotEmpty) {
+        buffer.writeln('[已保存文件 ${savedFiles.length} 个]');
+        for (final line in savedFiles) {
+          buffer.writeln(line);
+        }
+      }
+      if (fileFailures.isNotEmpty) {
+        buffer.writeln('[文件保存失败 ${fileFailures.length} 个：${fileFailures.join('；')}]');
+      }
+      if (buffer.isEmpty) buffer.writeln('（脚本没有返回内容）');
+      final raw = buffer.toString().trim();
+      final text = redactSecrets(raw, secrets);
+      tool.calls += 1;
+      _record(
+        app,
+        label,
+        true,
+        '${tool.execMode} 脚本 · ${tool.name}\n$text',
+        started,
+        _countRedactions(raw, text, secrets),
+        secrets,
+      );
+      await _persist();
+      final trimmed = text.length > 20000 ? '${text.substring(0, 20000)}\n…[已截断]' : text;
+      return trimmed;
+    } on ExtensionVarMissing catch (error) {
+      final message = error.messageFor(app.name);
+      _record(app, label, false, message, started, 0, secrets);
+      return message;
+    } catch (error) {
+      final message = redactSecrets('$error', secrets);
+      _record(app, label, false, message, started, 0, secrets);
+      return '扩展「${app.name}」脚本执行失败：$message';
+    }
+  }
+
+  static String _clipScriptOutput(String text, [int max = 600]) {
+    final single = text.trim();
+    if (single.isEmpty) return '';
+    return single.length <= max ? single : '${single.substring(0, max)}…';
+  }
+
+  /// 把脚本输出的文件（base64 已解）存进 `<sandbox>/downloads/`，返回相对路径。
+  Future<String?> _saveScriptFile({
+    required String sandbox,
+    required String name,
+    required List<int> bytes,
+  }) async {
+    try {
+      final dir = Directory(p.join(sandbox, 'downloads'));
+      await dir.create(recursive: true);
+      final base = p.basename(name.trim().replaceAll('\\', '/'));
+      final clean = base
+          .replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_')
+          .replaceAll(RegExp(r'^\.+'), '');
+      final safe = clean.isEmpty ? 'file.bin' : clean;
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final file = File(p.join(dir.path, '$stamp-$safe'));
+      await file.writeAsBytes(bytes, flush: true);
+      return 'downloads/${p.basename(file.path)}';
+    } catch (_) {
+      return null;
     }
   }
 

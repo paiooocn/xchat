@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Directory;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -6,8 +7,14 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:provider/provider.dart';
 
 import '../../agent/mcp/extension_hub.dart';
+import '../../agent/mcp/extension_script_runner.dart';
+import '../../core/app_paths.dart';
+import '../../core/python_runtime.dart';
+import '../../llm/extension_script_assistant.dart';
 import '../../models/extension_app.dart';
 import '../../models/extension_http.dart';
+import '../../models/extension_import_prompt.dart';
+import '../../models/extension_script.dart';
 import '../../models/http_api_doc_import.dart';
 import '../../models/mcp_config_import.dart';
 import '../../models/session.dart';
@@ -167,7 +174,13 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
 
   Future<void> _export(AppState state) async {
     try {
-      final payload = extensionExportPayload(state.extensions);
+      // 脚本化接口的脚本随定义一起导出（脚本不含密钥）。
+      final scripts = <String, Map<String, String>>{};
+      for (final app in state.extensions) {
+        final loaded = await state.extensionRepository.loadScripts(app.id);
+        if (loaded.isNotEmpty) scripts[app.id] = loaded;
+      }
+      final payload = extensionExportPayload(state.extensions, scripts: scripts);
       final bytes = utf8.encode(const JsonEncoder.withIndent('  ').convert(payload));
       final slotCount = state.extensions
           .expand((app) => app.slots.where((slot) => slot.isSecret))
@@ -205,11 +218,40 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
         appBar: AppBar(
           title: const Text('扩展应用'),
           actions: [
-            IconButton(
-              key: const Key('extension-http-doc-prompt'),
-              tooltip: '给 Agent 的接口接入文档编写提示词',
+            PopupMenuButton<String>(
+              key: const Key('extension-prompt-menu'),
+              tooltip: '给 Agent 的编写提示词',
               icon: const Icon(Icons.article_outlined),
-              onPressed: () => showHttpApiDocAgentPromptDialog(context),
+              onSelected: (value) {
+                switch (value) {
+                  case 'http_doc':
+                    showHttpApiDocAgentPromptDialog(context);
+                  case 'mcp_stdio':
+                    showMcpAgentPromptDialog(context, initialKind: 'stdio');
+                  case 'mcp_remote':
+                    showMcpAgentPromptDialog(context, initialKind: 'remote');
+                  case 'system':
+                    showExtensionImportSystemPromptDialog(context);
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'http_doc',
+                  child: Text('HTTP API 接入文档编写提示词'),
+                ),
+                PopupMenuItem(
+                  value: 'mcp_stdio',
+                  child: Text('本地 MCP 配置编写提示词'),
+                ),
+                PopupMenuItem(
+                  value: 'mcp_remote',
+                  child: Text('远程 MCP 配置编写提示词'),
+                ),
+                PopupMenuItem(
+                  value: 'system',
+                  child: Text('生成导入提示词的系统提示词'),
+                ),
+              ],
             ),
             PopupMenuButton<String>(
               key: const Key('extension-import-menu'),
@@ -2006,6 +2048,89 @@ class _ExtensionEditorPageState extends State<ExtensionEditorPage> {
   late int _approval = widget.existing?.approvalDefault ?? 2;
   late final int _idle = widget.existing?.idleRecycleMinutes ?? 5;
 
+  /// 脚本化接口的脚本内容（文件名 → 脚本正文）；编辑已有扩展时从磁盘回读。
+  final Map<String, String> _scripts = <String, String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.existing != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadScripts());
+    }
+  }
+
+  Future<void> _loadScripts() async {
+    final existing = widget.existing;
+    if (existing == null || !mounted) return;
+    final loaded = await context.read<AppState>().extensionRepository
+        .loadScripts(existing.id);
+    if (!mounted) return;
+    if (loaded.isNotEmpty) {
+      setState(() => _scripts.addAll(loaded));
+    }
+  }
+
+  String _scriptNameFor(ExtensionToolState tool) {
+    final declared = tool.scriptFile.trim();
+    if (declared.isNotEmpty) return declared;
+    final derived = extensionScriptFileName(tool.name);
+    tool.scriptFile = derived;
+    return derived;
+  }
+
+  Future<void> _editScript(BuildContext context, ExtensionToolState tool) async {
+    final state = context.read<AppState>();
+    final name = _scriptNameFor(tool);
+    var initial = _scripts[name];
+    if (initial == null) {
+      final existingId = widget.existing?.id ?? '';
+      if (existingId.isNotEmpty) {
+        initial = await state.extensionRepository.readScript(existingId, name);
+      }
+    }
+    if (!context.mounted) return;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _ScriptEditorDialog(
+        state: state,
+        app: _draft(),
+        tool: tool,
+        scriptName: name,
+        initialScript: initial ?? '',
+      ),
+    );
+    if (result != null && mounted) {
+      setState(() {
+        _scripts[name] = result;
+        tool.scriptFile = name;
+      });
+    }
+  }
+
+  Future<void> _copyScriptPrompt(
+    BuildContext context,
+    ExtensionToolState tool,
+  ) async {
+    final prompt = httpScriptToolAgentPrompt(app: _draft(), tool: tool);
+    await Clipboard.setData(ClipboardData(text: prompt));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('已复制脚本编写提示词：贴给会话里的 Agent，让它按契约写脚本后粘回「编辑脚本」'),
+      ),
+    );
+  }
+
+  Future<void> _saveScripts(AppState state, String appId) async {
+    for (final tool in _tools) {
+      if (!tool.isScripted) continue;
+      final name = _scriptNameFor(tool);
+      final content = _scripts[name];
+      if (content == null || content.trim().isEmpty) continue;
+      await state.extensionRepository.saveScript(appId, name, content);
+    }
+  }
+
   @override
   void dispose() {
     for (final controller in <TextEditingController>[
@@ -2109,11 +2234,13 @@ class _ExtensionEditorPageState extends State<ExtensionEditorPage> {
     }
     if (widget.existing == null) {
       final created = await state.createExtension(draft);
+      await _saveScripts(state, created.id);
       if (!mounted) return;
       Navigator.pop(context, true);
       _toast('已创建扩展「${created.name}」，请补环境变量后同步工具清单');
     } else {
       await state.updateExtension(draft);
+      await _saveScripts(state, draft.id);
       if (!mounted) return;
       Navigator.pop(context, true);
       _toast('已保存');
@@ -2786,6 +2913,92 @@ class _ExtensionEditorPageState extends State<ExtensionEditorPage> {
             onChanged: (value) => tool.description = value.trim(),
           ),
           const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            key: Key('endpoint-exec-$index'),
+            initialValue: kExtExecModes.contains(tool.execMode)
+                ? tool.execMode
+                : kExtExecHttp,
+            isDense: true,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              isDense: true,
+              labelText: '执行方式',
+              helperText: '预处理 / 脚本方式需要桌面端 Python 3（移动端不注入这类工具）',
+            ),
+            items: [
+              for (final mode in kExtExecModes)
+                DropdownMenuItem(
+                  value: mode,
+                  child: Text('${extExecLabel(mode)}（$mode）'),
+                ),
+            ],
+            onChanged: (value) => setState(() {
+              tool.execMode = value ?? kExtExecHttp;
+              if (tool.isScripted && tool.scriptFile.trim().isEmpty) {
+                tool.scriptFile = extensionScriptFileName(tool.name);
+              }
+            }),
+          ),
+          const SizedBox(height: 8),
+          TextFormField(
+            key: Key('endpoint-preprocess-$index'),
+            initialValue: tool.preprocess,
+            style: const TextStyle(fontSize: 12.5),
+            decoration: InputDecoration(
+              isDense: true,
+              labelText: '预处理说明（可空；会拼进发给模型的说明）',
+              helperText: tool.suggestScript && !tool.isScripted
+                  ? '⚠ 该接口可能建议脚本执行（导入时的提示）'
+                  : null,
+            ),
+            onChanged: (value) => tool.preprocess = value.trim(),
+          ),
+          if (tool.isScripted) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainer,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: scheme.outlineVariant),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Python 脚本：${extensionToolScriptFileName(tool)}',
+                    style: mono.copyWith(fontSize: 12),
+                  ),
+                  Text(
+                    tool.execMode == kExtExecScript
+                        ? '脚本自己发请求（可用 xchat_api helper）；stdout 输出 {"text": ...}（可带 images / files）。'
+                        : '脚本把模型参数变换成参数表取值；stdout 输出 {"arguments": {...}}，再由宿主发请求。',
+                    style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      OutlinedButton.icon(
+                        key: Key('endpoint-script-edit-$index'),
+                        onPressed: () => _editScript(context, tool),
+                        icon: const Icon(Icons.code, size: 16),
+                        label: const Text('编辑脚本'),
+                      ),
+                      TextButton.icon(
+                        key: Key('endpoint-script-prompt-$index'),
+                        onPressed: () => _copyScriptPrompt(context, tool),
+                        icon: const Icon(Icons.article_outlined, size: 16),
+                        label: const Text('复制脚本编写提示词'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
@@ -3275,16 +3488,20 @@ class _McpImportDialogState extends State<_McpImportDialog> {
     }
   }
 
-  Future<void> _apply() async {
+  Future<void> _apply({bool deploy = false}) async {
     final result = _result;
     if (result == null || _selected.isEmpty || _busy) return;
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final hub = widget.state.extensionHub;
     var imported = 0;
     var secrets = 0;
+    var deployed = 0;
+    final failures = <String>[];
     for (final index in _selected.toList()..sort()) {
       final entry = result.entries[index];
-      await widget.state.createExtension(entry.buildApp(extractSecrets: _extract));
+      final created =
+          await widget.state.createExtension(entry.buildApp(extractSecrets: _extract));
       imported++;
       if (_extract) {
         for (final secret in entry.secrets) {
@@ -3292,17 +3509,41 @@ class _McpImportDialogState extends State<_McpImportDialog> {
           secrets++;
         }
       }
+      if (deploy && created.kind != ExtensionKind.httpApi) {
+        try {
+          final synced = await hub.syncTools(created, sandbox: widget.state.paths.root);
+          var enabled = 0;
+          for (final tool in created.tools) {
+            if (tool.gone) continue;
+            tool.enabled = true;
+            enabled++;
+          }
+          await widget.state.touchExtensions();
+          if (synced.total == 0 && enabled == 0) {
+            failures.add('${created.name}：已连接，但 server 没有上报工具');
+          } else {
+            deployed++;
+          }
+        } on Object catch (error) {
+          failures.add('${created.name}：${_shortError(error)}');
+        }
+      }
     }
     if (!mounted) return;
     Navigator.pop(context, imported);
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(
-          '已导入 $imported 个扩展'
-          '${secrets > 0 ? '；$secrets 个密钥已存入本机保管库（值不进定义文件；建议改用系统环境变量）' : ''}',
-        ),
-      ),
-    );
+    final parts = <String>[
+      '已导入 $imported 个扩展',
+      if (deploy) '已部署 $deployed 个（连接并同步工具清单、启用全部工具）',
+      if (secrets > 0)
+        '$secrets 个密钥已存入本机保管库（值不进定义文件；建议改用系统环境变量）',
+      if (failures.isNotEmpty) '部署失败：${failures.join('；')}（定义已创建，可在详情页点「同步工具清单」重试）',
+    ];
+    messenger?.showSnackBar(SnackBar(content: Text(parts.join('；'))));
+  }
+
+  String _shortError(Object error) {
+    final text = error.toString().replaceFirst(RegExp(r'^McpException:\s*'), '');
+    return text.length > 160 ? '${text.substring(0, 160)}…' : text;
   }
 
   @override
@@ -3325,12 +3566,16 @@ class _McpImportDialogState extends State<_McpImportDialog> {
             children: [
               Text(
                 '粘贴 Claude Desktop / Cursor 的 mcp.json（{"mcpServers": {…}}），'
-                '或选择文件。导入时会把明文密钥提取成环境变量槽位：定义里只留 \${VAR}，'
+                '或选择文件；Agent 按提示词输出的 JSON（可带代码围栏 / 前后说明）也直接认。'
+                '导入时会把明文密钥提取成环境变量槽位：定义里只留 \${VAR}，'
                 '值写进本机保管库。',
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 8),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   OutlinedButton.icon(
                     key: const Key('mcp-import-file'),
@@ -3338,13 +3583,23 @@ class _McpImportDialogState extends State<_McpImportDialog> {
                     icon: const Icon(Icons.upload_file, size: 16),
                     label: const Text('选择文件…'),
                   ),
-                  const SizedBox(width: 10),
                   FilledButton.tonal(
                     key: const Key('mcp-import-parse'),
                     onPressed: _parse,
                     child: const Text('解析'),
                   ),
+                  TextButton(
+                    key: const Key('mcp-prompt-open'),
+                    onPressed: () => showMcpAgentPromptDialog(context),
+                    child: const Text('查看给 Agent 的编写提示词'),
+                  ),
                 ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '「导入」只创建扩展定义；「导入并部署」会接着连接 server、同步工具清单并启用全部工具'
+                '（需要本机有对应命令，例如 npx / uvx；远程 MCP 需要网络可达）。',
+                style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 8),
               TextField(
@@ -3393,6 +3648,13 @@ class _McpImportDialogState extends State<_McpImportDialog> {
           key: const Key('mcp-import-cancel'),
           onPressed: () => Navigator.pop(context, 0),
           child: const Text('取消'),
+        ),
+        OutlinedButton(
+          key: const Key('mcp-import-deploy'),
+          onPressed: result == null || _selected.isEmpty || _busy
+              ? null
+              : () => _apply(deploy: true),
+          child: const Text('导入并部署'),
         ),
         FilledButton(
           key: const Key('mcp-import-apply'),
@@ -3475,9 +3737,46 @@ class _McpImportDialogState extends State<_McpImportDialog> {
 
 // ---------------------------------------------------------------- 接口文档导入
 
+/// 提示词正文框（弹窗共用）：等宽可选中，最高 420 可滚。
+class _PromptTextPanel extends StatelessWidget {
+  const _PromptTextPanel({required this.text, required this.textKey});
+
+  final String text;
+  final Key textKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 420),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerLow,
+          border: Border.all(color: scheme.outlineVariant),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: SingleChildScrollView(
+          child: SelectableText(
+            text,
+            key: textKey,
+            style: TextStyle(
+              fontFamily: AppFonts.mono,
+              fontFamilyFallback: AppFonts.monoFallback,
+              fontSize: 11.5,
+              height: 1.45,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 「给 Agent 的接口接入文档编写提示词」弹窗（可查看 / 复制）。
 ///
-/// 两个入口共用：扩展页顶栏的图标按钮，以及「从接口文档创建」弹窗里的
+/// 两个入口共用：扩展页顶栏的提示词菜单，以及「从接口文档创建」弹窗里的
 /// 「查看给 Agent 的编写提示词」。文案来自 [kHttpApiDocAgentPrompt]。
 Future<void> showHttpApiDocAgentPromptDialog(BuildContext context) async {
   final copied = await showDialog<bool>(
@@ -3499,29 +3798,9 @@ Future<void> showHttpApiDocAgentPromptDialog(BuildContext context) async {
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 8),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 420),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLow,
-                    border: Border.all(color: scheme.outlineVariant),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      kHttpApiDocAgentPrompt,
-                      key: const Key('http-doc-prompt-text'),
-                      style: TextStyle(
-                        fontFamily: AppFonts.mono,
-                        fontFamilyFallback: AppFonts.monoFallback,
-                        fontSize: 11.5,
-                        height: 1.45,
-                      ),
-                    ),
-                  ),
-                ),
+              const _PromptTextPanel(
+                text: kHttpApiDocAgentPrompt,
+                textKey: Key('http-doc-prompt-text'),
               ),
             ],
           ),
@@ -3547,6 +3826,162 @@ Future<void> showHttpApiDocAgentPromptDialog(BuildContext context) async {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(const SnackBar(content: Text('已复制接口接入文档编写提示词')));
+}
+
+/// 「给 Agent 的 MCP 配置编写提示词」弹窗：本地 MCP（stdio）/ 远程 MCP（HTTP/SSE）
+/// 两个 Tab，可查看 / 一键复制（文案来自 [kMcpStdioAgentPrompt] /
+/// [kMcpRemoteAgentPrompt]）。
+Future<void> showMcpAgentPromptDialog(
+  BuildContext context, {
+  String initialKind = 'stdio',
+}) async {
+  final copied = await showDialog<String>(
+    context: context,
+    builder: (_) => _McpPromptDialog(initialKind: initialKind),
+  );
+  if (copied == null || !context.mounted) return;
+  await Clipboard.setData(ClipboardData(text: copied));
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(const SnackBar(content: Text('已复制 MCP 配置编写提示词')));
+}
+
+class _McpPromptDialog extends StatefulWidget {
+  const _McpPromptDialog({required this.initialKind});
+
+  final String initialKind;
+
+  @override
+  State<_McpPromptDialog> createState() => _McpPromptDialogState();
+}
+
+class _McpPromptDialogState extends State<_McpPromptDialog> {
+  late String _kind;
+
+  @override
+  void initState() {
+    super.initState();
+    _kind = widget.initialKind == 'remote' ? 'remote' : 'stdio';
+  }
+
+  String get _prompt =>
+      _kind == 'remote' ? kMcpRemoteAgentPrompt : kMcpStdioAgentPrompt;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      key: const Key('mcp-prompt-dialog'),
+      title: const Text('给 Agent 的 MCP 配置编写提示词'),
+      content: SizedBox(
+        width: 680,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '把对应类型的提示词发给 Agent，让它写出 mcp.json；再把 Agent 输出的内容贴进'
+              '「导入 ▾ → 从 MCP 配置导入」，用「导入并部署」即可完成连接与工具同步。',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                ChoiceChip(
+                  key: const Key('mcp-prompt-tab-stdio'),
+                  label: const Text('本地 MCP（stdio）'),
+                  selected: _kind == 'stdio',
+                  onSelected: (_) => setState(() => _kind = 'stdio'),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  key: const Key('mcp-prompt-tab-remote'),
+                  label: const Text('远程 MCP（HTTP/SSE）'),
+                  selected: _kind == 'remote',
+                  onSelected: (_) => setState(() => _kind = 'remote'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _PromptTextPanel(
+              text: _prompt,
+              textKey: const Key('mcp-prompt-text'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const Key('mcp-prompt-copy'),
+          onPressed: () => Navigator.pop(context, _prompt),
+          child: const Text('复制提示词'),
+        ),
+        FilledButton(
+          key: const Key('mcp-prompt-close'),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 「生成扩展应用导入提示词的系统提示词」弹窗（可查看 / 复制）。
+///
+/// 文案来自 [kExtensionAgentImportSystemPrompt]：把它设为会话系统提示词后，
+/// 在会话里描述目标服务，Agent 会输出可复制给另一个 Agent 的「目标提示词」。
+Future<void> showExtensionImportSystemPromptDialog(BuildContext context) async {
+  final copied = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      final scheme = Theme.of(dialogContext).colorScheme;
+      return AlertDialog(
+        key: const Key('ext-import-system-prompt-dialog'),
+        title: const Text('生成扩展应用导入提示词的系统提示词'),
+        content: SizedBox(
+          width: 680,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '用法：新开一个会话，把这段设为系统提示词（或作为首条消息贴进去），然后描述你要接入的目标'
+                '（本地 MCP / 远程 MCP / HTTP API 服务）。Agent 会按类型写出可直接复制给另一个 Agent 的'
+                '「目标提示词」；那个 Agent 输出的内容贴进「导入 ▾」即可创建并部署扩展应用。',
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 8),
+              const _PromptTextPanel(
+                text: kExtensionAgentImportSystemPrompt,
+                textKey: Key('ext-import-system-prompt-text'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('ext-import-system-prompt-copy'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('复制系统提示词'),
+          ),
+          FilledButton(
+            key: const Key('ext-import-system-prompt-close'),
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('关闭'),
+          ),
+        ],
+      );
+    },
+  );
+  if (copied != true || !context.mounted) return;
+  await Clipboard.setData(
+    const ClipboardData(text: kExtensionAgentImportSystemPrompt),
+  );
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(const SnackBar(content: Text('已复制生成扩展应用导入提示词的系统提示词')));
 }
 
 /// 从「给 Agent 的接口接入文档」解析并预览，返回解析结果（`null` = 取消）。
@@ -3723,6 +4158,25 @@ class _HttpDocImportDialogState extends State<_HttpDocImportDialog> {
                                     color: scheme.onSurfaceVariant,
                                   ),
                                 ),
+                              if (tool.isScripted || tool.suggestScript)
+                                Text(
+                                  [
+                                    if (tool.isScripted) '执行方式：${extExecLabel(tool.execMode)}',
+                                    if (tool.suggestScript && !tool.isScripted) '⚠ 建议脚本执行',
+                                  ].join(' · '),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: scheme.tertiary,
+                                  ),
+                                ),
+                              if (tool.preprocess.isNotEmpty)
+                                Text(
+                                  '预处理：${tool.preprocess}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
                             ],
                           ),
                         ),
@@ -3744,6 +4198,361 @@ class _HttpDocImportDialogState extends State<_HttpDocImportDialog> {
           key: const Key('http-doc-apply'),
           onPressed: doc == null ? null : () => Navigator.pop(context, doc),
           child: Text(doc == null ? widget.applyLabel : '${widget.applyLabel}（${doc.tools.length} 个接口）'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 脚本化接口的脚本编辑弹窗：编辑脚本、AI 生成草稿、测试运行、复制给 Agent 的提示词。
+class _ScriptEditorDialog extends StatefulWidget {
+  const _ScriptEditorDialog({
+    required this.state,
+    required this.app,
+    required this.tool,
+    required this.scriptName,
+    required this.initialScript,
+  });
+
+  final AppState state;
+  final ExtensionApp app;
+  final ExtensionToolState tool;
+  final String scriptName;
+  final String initialScript;
+
+  @override
+  State<_ScriptEditorDialog> createState() => _ScriptEditorDialogState();
+}
+
+class _ScriptEditorDialogState extends State<_ScriptEditorDialog> {
+  late final TextEditingController _script =
+      TextEditingController(text: widget.initialScript);
+  late final TextEditingController _args =
+      TextEditingController(text: _defaultArgs());
+  bool _busy = false;
+  String _note = '';
+  String _output = '';
+
+  String _defaultArgs() {
+    final map = <String, Object?>{};
+    for (final param in widget.tool.params) {
+      if (!param.required) continue;
+      map[param.name] = switch (param.type) {
+        'integer' => 1,
+        'number' => 1.0,
+        'boolean' => true,
+        'object' => <String, Object?>{},
+        'array' => <Object?>[],
+        _ => '',
+      };
+    }
+    return const JsonEncoder.withIndent('  ').convert(map);
+  }
+
+  @override
+  void dispose() {
+    _script.dispose();
+    _args.dispose();
+    super.dispose();
+  }
+
+  String _sandbox() =>
+      AppPaths.isReady ? AppPaths.instance.root : Directory.systemTemp.path;
+
+  Map<String, String> _scriptEnv() {
+    final state = widget.state;
+    final app = widget.app;
+    final resolution = resolveSlots(
+      app: app,
+      vault: state.extensionVault,
+      env: state.systemEnv,
+    );
+    final values = resolution.values;
+    final out = <String, String>{};
+    values.forEach((name, value) {
+      if (RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(name)) out[name] = value;
+    });
+    String resolve(String template) {
+      try {
+        return applyVarTemplate(template, values);
+      } on ExtensionVarMissing {
+        return '';
+      }
+    }
+
+    final headers = <String, String>{};
+    app.headers.forEach((key, template) {
+      final resolved = resolve(template);
+      if (resolved.isNotEmpty) headers[key] = resolved;
+    });
+    out['XCHAT_API_BASE'] =
+        app.url.trim().isEmpty ? '' : resolve(app.url.trim());
+    out['XCHAT_API_HEADERS'] = jsonEncode(headers);
+    out['XCHAT_ALLOWED_HOSTS'] = httpHostAllowlist(app).join(',');
+    out['XCHAT_SANDBOX'] = _sandbox();
+    out['XCHAT_TOOL'] = widget.tool.name;
+    out['XCHAT_EXEC'] = widget.tool.execMode;
+    out['PYTHONIOENCODING'] = 'utf-8';
+    out['PYTHONUTF8'] = '1';
+    return out;
+  }
+
+  Future<void> _generateAi() async {
+    final state = widget.state;
+    final (provider, model) = state.appFeatureTarget;
+    if (provider.baseUrl.trim().isEmpty && provider.apiKey.trim().isEmpty) {
+      setState(() => _note = '未配置模型服务：请先在「模型服务」页配置当前模型');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _note = 'AI 生成中…';
+      _output = '';
+    });
+    try {
+      final text = await generateExtensionScriptDraft(
+        provider: provider,
+        model: model,
+        app: widget.app,
+        tool: widget.tool,
+        onProgress: (partial) {
+          if (mounted) {
+            setState(() {
+              _script.text = partial;
+              _note = 'AI 生成中…（${partial.length} 字）';
+            });
+          }
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _script.text = text;
+        _busy = false;
+        _note = '已生成脚本草稿（可修改后点「保存脚本」）';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _note = '生成失败：$error';
+      });
+    }
+  }
+
+  Future<void> _testRun() async {
+    final state = widget.state;
+    Map<String, Object?> args;
+    try {
+      final decoded =
+          jsonDecode(_args.text.trim().isEmpty ? '{}' : _args.text.trim());
+      args = decoded is Map ? Map<String, Object?>.from(decoded) : <String, Object?>{};
+    } catch (error) {
+      setState(() => _note = '示例参数不是合法 JSON：$error');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _note = '测试运行中…';
+      _output = '';
+    });
+    try {
+      final packagesDir =
+          AppPaths.isReady ? AppPaths.instance.pythonPackagesDir : '';
+      final runtime = await PythonRuntimeLocator.locate(
+        source: state.config.pythonSource,
+        customPath: state.config.pythonPath,
+        packagesDir: packagesDir,
+      );
+      if (runtime == null) {
+        setState(() {
+          _busy = false;
+          _note = '未检测到可用的 Python 3 解释器（内置 Python 仅桌面端提供）';
+        });
+        return;
+      }
+      final libDir = await state.extensionRepository.ensureScriptLib();
+      final env = runtime.childEnvironment(
+        proxy: state.config.proxy,
+        pipIndexes: state.config.pipIndexUrls,
+        extraPaths: <String>[libDir, ...state.config.pythonExtraPaths],
+        pipCacheDir: AppPaths.isReady ? AppPaths.instance.pipCacheDir : null,
+      )..addAll(_scriptEnv());
+      final run = await runExtensionScript(
+        python: runtime,
+        scriptSource: _script.text,
+        args: args,
+        environment: env,
+        workingDirectory: _sandbox(),
+        timeout: const Duration(seconds: 60),
+      );
+      final buffer = StringBuffer();
+      if (run.timedOut) buffer.writeln('[超时] 60s');
+      if (run.startError.isNotEmpty) buffer.writeln('[启动失败] ${run.startError}');
+      buffer.writeln('[exit code] ${run.exitCode}');
+      if (run.stdout.trim().isNotEmpty) {
+        buffer.writeln('--- stdout ---\n${run.stdout.trim()}');
+      }
+      if (run.stderr.trim().isNotEmpty) {
+        buffer.writeln('--- stderr ---\n${run.stderr.trim()}');
+      }
+      if (run.exitCode == 0) {
+        try {
+          if (widget.tool.execMode == kExtExecPreprocess) {
+            final mapped = parsePreprocessScriptOutput(run.stdout);
+            buffer.writeln(
+              '--- 解析（preprocess arguments）---\n'
+              '${const JsonEncoder.withIndent('  ').convert(mapped)}',
+            );
+          } else {
+            final out = parseScriptToolOutput(run.stdout);
+            buffer.writeln(
+              '--- 解析（script）---\n'
+              'text: ${out.text}\nimages: ${out.images.length}  files: ${out.files.length}',
+            );
+          }
+        } catch (error) {
+          buffer.writeln('--- 输出解析失败 ---\n$error');
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _note = '测试运行完成';
+        _output = buffer.toString().trim();
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _note = '测试运行失败：$error';
+      });
+    }
+  }
+
+  Future<void> _copyPrompt() async {
+    final prompt = httpScriptToolAgentPrompt(app: widget.app, tool: widget.tool);
+    await Clipboard.setData(ClipboardData(text: prompt));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已复制脚本编写提示词（贴给会话里的 Agent 写脚本）')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final mono = TextStyle(
+      fontFamily: AppFonts.mono,
+      fontFamilyFallback: AppFonts.monoFallback,
+      fontSize: 12,
+    );
+    return AlertDialog(
+      key: const Key('script-editor-dialog'),
+      title: Text('编辑脚本 · ${widget.scriptName}'),
+      content: SizedBox(
+        width: 720,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 560),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.tool.execMode == kExtExecScript
+                      ? 'Python 脚本直调：stdin 收 {"args": {...}}；用 xchat_api（read_args/emit/request）发请求；'
+                          'stdout 输出 {"text": "...", "images": [{"base64": "...", "mime": "image/png"}], "files": [{"name": "...", "base64": "..."}]}。'
+                      : 'Python 预处理：stdin 收 {"args": {...}}；stdout 输出 {"arguments": {...}}（键名必须是参数表里的参数名），宿主再统一校验并发请求。',
+                  style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('script-editor-text'),
+                  controller: _script,
+                  maxLines: 16,
+                  style: mono,
+                  decoration: const InputDecoration(
+                    labelText: '脚本正文（Python 3）',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('script-editor-args'),
+                  controller: _args,
+                  maxLines: 3,
+                  style: mono,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    labelText: '测试参数（JSON，模型参数）',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('script-editor-ai'),
+                      onPressed: _busy ? null : _generateAi,
+                      icon: const Icon(Icons.auto_awesome, size: 16),
+                      label: const Text('AI 生成草稿'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('script-editor-test'),
+                      onPressed: _busy ? null : _testRun,
+                      icon: const Icon(Icons.play_arrow, size: 16),
+                      label: const Text('测试运行'),
+                    ),
+                    TextButton.icon(
+                      key: const Key('script-editor-prompt'),
+                      onPressed: _copyPrompt,
+                      icon: const Icon(Icons.article_outlined, size: 16),
+                      label: const Text('复制给 Agent 的脚本编写提示词'),
+                    ),
+                  ],
+                ),
+                if (_note.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      _note,
+                      key: const Key('script-editor-note'),
+                      style: TextStyle(fontSize: 12, color: scheme.primary),
+                    ),
+                  ),
+                if (_output.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerLow,
+                      border: Border.all(color: scheme.outlineVariant),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: SelectableText(
+                      _output,
+                      key: const Key('script-editor-output'),
+                      style: mono.copyWith(fontSize: 11.5),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const Key('script-editor-cancel'),
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const Key('script-editor-save'),
+          onPressed: _busy ? null : () => Navigator.pop(context, _script.text),
+          child: const Text('保存脚本'),
         ),
       ],
     );

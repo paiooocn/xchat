@@ -1041,16 +1041,19 @@ class _ShellTool extends LlmTool {
   String get description {
     final resolved = shellExec.resolve(isWindows: Platform.isWindows);
     final python = pythonRuntime;
+    final cmd = pythonCommandName(isWindows: Platform.isWindows);
     final pythonNote = python == null
         ? '当前环境未检测到可用的 Python 3 解释器。'
-        : '可用 Python 3（${python.version.isEmpty ? '版本未知' : python.version}，${python.originLabel}）：'
-            '直接执行 `python3 xxx.py` 即可（解释器绝对路径：${python.executable}），'
-            'pip 装的库位于 ${python.packagesDir}。';
-    return '执行 shell 命令（桌面端，工作目录=沙箱）并返回标准输出/错误。'
+        : '本机可用 Python 3（${python.version.isEmpty ? '版本未知' : python.version}，'
+            '${python.originLabel}）：需要 Python 时**优先用它**——在 shell 里直接执行 '
+            '`$cmd xxx.py` 即可（解释器绝对路径：${python.executable}；'
+            'Windows 用 `python`），pip 装的库位于 ${python.packagesDir}'
+            '（PYTHONPATH 已注入）。不要改用系统解释器或自行安装解释器。';
+    return '执行 shell 命令（桌面端，工作目录=沙箱）并返回标准输出/错误。\n'
+        '【Python】$pythonNote\n'
         '命令由 ${resolved.executable} 以「${resolved.argsTemplate}」方式执行，'
         '参数模板中 {command} 处替换为完整命令。命令书写规范：\n'
-        '${commandSyntaxNotes(shellFamilyFor(resolved.executable))}\n'
-        '$pythonNote';
+        '${commandSyntaxNotes(shellFamilyFor(resolved.executable))}\n';
   }
 
   @override
@@ -1074,22 +1077,57 @@ class _ShellTool extends LlmTool {
     if (command.isEmpty) return 'ERROR: command required';
     final timeout = (args['timeout_seconds'] as num?)?.toInt() ?? 60;
     final resolved = shellExec.resolve(isWindows: Platform.isWindows);
+    // 登录 shell 的 profile 会重排/重置 PATH（实测本机 `bash -lc` 把 `~/.local/bin`
+    // 提到了注入 PATH 之前）：为了 `python3` 一定命中宿主选定的解释器，
+    // 除了写好 python/python3/pip 包装器目录外，再在命令前重新导出一遍 PATH。
+    var launchCommand = command;
+    final python = pythonRuntime;
+    var pythonHint = pythonInterpreterWarning(command, python);
+    Map<String, String>? childEnv;
+    if (python != null) {
+      childEnv = python.childEnvironment(
+        proxy: proxy,
+        pipIndexes: pipIndexes,
+        extraPaths: pythonExtraPaths,
+        pipCacheDir: pipCacheDir,
+      );
+      final dirs = <String>[];
+      if (AppPaths.isReady) {
+        final shimDir = AppPaths.instance.pythonBinDir;
+        try {
+          if (await ensurePythonCommandShims(python, shimDir)) dirs.add(shimDir);
+        } catch (_) {
+          // 包装器写不了也能靠后面的 binDir 前置。
+        }
+      }
+      if (!dirs.contains(python.binDir)) dirs.add(python.binDir);
+      if (dirs.isNotEmpty) {
+        for (final key in childEnv.keys
+            .where((k) => k.toUpperCase() == 'PATH')
+            .toList(growable: false)) {
+          final old = childEnv[key] ?? '';
+          childEnv[key] = old.isEmpty
+              ? dirs.join(kPathListSeparator)
+              : '${dirs.join(kPathListSeparator)}$kPathListSeparator$old';
+        }
+        final prefix = _pythonPathPrefix(resolved.executable, dirs);
+        if (prefix != null && !launchCommand.trimLeft().startsWith(prefix.trim())) {
+          launchCommand = '$prefix$launchCommand';
+        }
+      }
+    }
+    if (pythonHint != null && pythonHint.isEmpty) pythonHint = null;
 
     final Process process;
     try {
       process = await Process.start(
         resolved.executable,
-        resolved.argumentsFor(command),
+        resolved.argumentsFor(launchCommand),
         workingDirectory: sandbox,
         // Built-in Python is put first on PATH, so `python3` / `pip` inside the
         // shell resolve to the bundled interpreter (and use the app proxy +
         // pip mirror chain).
-        environment: pythonRuntime?.childEnvironment(
-          proxy: proxy,
-          pipIndexes: pipIndexes,
-          extraPaths: pythonExtraPaths,
-          pipCacheDir: pipCacheDir,
-        ),
+        environment: childEnv,
       );
     } on ProcessException catch (error) {
       // A misconfigured/missing shell must not crash the turn; report it as a
@@ -1144,9 +1182,22 @@ class _ShellTool extends LlmTool {
     final buffer = StringBuffer();
     final stdoutText = decodeShellOutput(stdoutBytes);
     final stderrText = decodeShellOutput(stderrBytes);
+    if (pythonHint != null && pythonHint.isNotEmpty) buffer.writeln(pythonHint);
     if (stdoutText.isNotEmpty) buffer.writeln(stdoutText);
     if (stderrText.isNotEmpty) buffer.writeln('[stderr]\n$stderrText');
     buffer.writeln('[exit code] $exitCode');
     return buffer.toString();
   }
+}
+
+/// POSIX 登录 shell（bash/zsh/sh）：在命令前重新导出 PATH（包装器目录 + 解释器目录）。
+/// cmd / PowerShell / fish 不读登录 profile 改 PATH（或语法不同），不做处理。
+String? _pythonPathPrefix(String executable, List<String> dirs) {
+  if (dirs.isEmpty) return null;
+  final family = shellFamilyFor(executable);
+  if (family != ShellFamily.posix) return null;
+  if (executable.toLowerCase().contains('fish')) return null;
+  String quote(String dir) => "'${dir.replaceAll("'", "'\\''")}'";
+  final joined = dirs.map(quote).join(':');
+  return 'export PATH=$joined:"\$PATH"; ';
 }

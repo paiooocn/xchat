@@ -274,6 +274,45 @@ class _PipPackagesPageState extends State<PipPackagesPage> {
             ],
           ]),
           const SizedBox(height: 12),
+          _card(theme, 'Agent 会话里的 Python 提示（运行环境）', [
+            Text(
+              '当会话启用了 shell 工具（且为桌面端）时，宿主会在每轮请求的系统消息末尾'
+              '动态追加下面这段「运行环境」，提示模型优先使用本机 Python 3 并给出绝对路径；'
+              '不开 shell 的普通会话**不注入**。',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '这段内容每轮按当前定位到的解释器实时生成，**不写回会话 XML**、不随会话同步'
+              '（换机器后路径自动用新机器的）。',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerLow,
+                border: Border.all(color: theme.colorScheme.outlineVariant),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: SelectableText(
+                key: const Key('pip-agent-env-note'),
+                agentRuntimeEnvironmentNote(
+                  python: _runtime,
+                  isWindows: Platform.isWindows,
+                ),
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'shell 执行命令时还会把 `python` / `python3` / `pip` / `pip3` 包装器目录'
+              '放在 PATH 最前（登录 shell 重写 PATH 也会在命令前重新导出）。',
+              style: theme.textTheme.bodySmall,
+            ),
+          ]),
+          const SizedBox(height: 12),
           _card(theme, 'pip 镜像源（按顺序回退）', [
             for (var i = 0; i < _indexControllers.length; i++)
               Padding(

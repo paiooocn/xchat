@@ -14,7 +14,9 @@ import 'package:xchat/data/project_repository.dart';
 import 'package:xchat/data/session_repository.dart';
 import 'package:xchat/data/template_repository.dart';
 import 'package:xchat/models/extension_app.dart';
+import 'package:xchat/models/extension_import_prompt.dart';
 import 'package:xchat/models/http_api_doc_import.dart';
+import 'package:xchat/models/mcp_config_import.dart';
 import 'package:xchat/state/app_state.dart';
 import 'package:xchat/ui/pages/extensions_page.dart';
 
@@ -332,7 +334,9 @@ void main() {
     });
     await pageWith(tester, state);
 
-    await tester.tap(find.byKey(const Key('extension-http-doc-prompt')));
+    await tester.tap(find.byKey(const Key('extension-prompt-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('HTTP API 接入文档编写提示词'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('http-doc-prompt-dialog')), findsOneWidget);
     final body = tester.widget<SelectableText>(find.byKey(const Key('http-doc-prompt-text')));
@@ -363,6 +367,136 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('http-doc-prompt-dialog')), findsOneWidget);
     expect(find.byKey(const Key('http-doc-prompt-text')), findsOneWidget);
+  });
+
+  testWidgets('给 Agent 的 MCP 配置编写提示词：本地 / 远程两个 Tab 可查看 / 复制', (tester) async {
+    String? copied;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    late AppState state;
+    await tester.runAsync(() async {
+      state = await buildState();
+    });
+    await pageWith(tester, state);
+
+    await tester.tap(find.byKey(const Key('extension-prompt-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('本地 MCP 配置编写提示词'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('mcp-prompt-dialog')), findsOneWidget);
+    var body = tester.widget<SelectableText>(find.byKey(const Key('mcp-prompt-text')));
+    expect(body.data, kMcpStdioAgentPrompt);
+
+    // 切到远程 MCP
+    await tester.tap(find.byKey(const Key('mcp-prompt-tab-remote')));
+    await tester.pumpAndSettle();
+    body = tester.widget<SelectableText>(find.byKey(const Key('mcp-prompt-text')));
+    expect(body.data, kMcpRemoteAgentPrompt);
+
+    await tester.tap(find.byKey(const Key('mcp-prompt-copy')));
+    await tester.pumpAndSettle();
+    expect(copied, kMcpRemoteAgentPrompt);
+    expect(find.byKey(const Key('mcp-prompt-dialog')), findsNothing);
+    expect(find.text('已复制 MCP 配置编写提示词'), findsOneWidget);
+  });
+
+  testWidgets('生成扩展应用导入提示词的系统提示词：可查看 / 复制', (tester) async {
+    String? copied;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    late AppState state;
+    await tester.runAsync(() async {
+      state = await buildState();
+    });
+    await pageWith(tester, state);
+
+    await tester.tap(find.byKey(const Key('extension-prompt-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('生成导入提示词的系统提示词'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('ext-import-system-prompt-dialog')), findsOneWidget);
+    final body = tester.widget<SelectableText>(
+      find.byKey(const Key('ext-import-system-prompt-text')),
+    );
+    expect(body.data, kExtensionAgentImportSystemPrompt);
+    expect(body.data, contains('mcpServers'));
+    expect(body.data, contains('典型流程'));
+
+    await tester.tap(find.byKey(const Key('ext-import-system-prompt-copy')));
+    await tester.pumpAndSettle();
+    expect(copied, kExtensionAgentImportSystemPrompt);
+    expect(find.text('已复制生成扩展应用导入提示词的系统提示词'), findsOneWidget);
+  });
+
+  testWidgets('mcp.json 导入弹窗可打开编写提示词；「导入并部署」会同步工具清单并启用', (tester) async {
+    late AppState state;
+    await tester.runAsync(() async {
+      state = await buildState();
+    });
+    state.extensionHub.sessionFactory =
+        (ExtensionApp app, Map<String, String> values) async => _FakeSession();
+    await pageWith(tester, state);
+
+    await tester.tap(find.byKey(const Key('extension-import-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('从 MCP 配置导入（mcp.json）'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('mcp-import-dialog')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('mcp-prompt-open')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('mcp-prompt-dialog')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('mcp-prompt-close')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('mcp-import-text')),
+      kMcpStdioAgentPromptExample,
+    );
+    await tapIO(tester, find.byKey(const Key('mcp-import-parse')));
+    expect(find.byKey(const Key('mcp-import-entry-amap')), findsOneWidget);
+
+    // 「导入并部署」链式真实 I/O（建扩展 → 写保管库 → 同步工具 → 写盘）：
+    // 按结果轮询推进假时钟 + 真实事件循环，比固定轮数稳。
+    await tester.tap(find.byKey(const Key('mcp-import-deploy')));
+    for (var round = 0; round < 40; round++) {
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      });
+      if (state.extensions.isNotEmpty &&
+          state.extensions.single.tools.any((tool) => tool.enabled)) {
+        break;
+      }
+    }
+    await tester.pumpAndSettle();
+
+    expect(state.extensions, hasLength(1));
+    final app = state.extensions.single;
+    expect(app.tools.map((tool) => tool.name), contains('maps_geo'));
+    expect(app.tools.single.enabled, isTrue, reason: '部署后工具应启用');
+    // 收尾：断开会取消空闲回收定时器。
+    await tester.runAsync(() => state.extensionHub.disconnect(app));
   });
 
   testWidgets('HTTP API 编辑器：从接口文档一键填充后不报错（无 ListTile 断言 / 无 RenderFlex 溢出）', (tester) async {

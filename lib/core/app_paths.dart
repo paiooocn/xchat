@@ -175,6 +175,17 @@ class AppPaths {
   /// 具名变量保管库（等价于一份只在本地生效的 `.env`）。
   String get extensionVaultFile => p.join(extensionsDir, 'vault.json');
 
+  /// 扩展应用的脚本化接口（Python 脚本）：`extensions/scripts/<appId>/<tool>.py`。
+  String get extensionScriptsDir => p.join(extensionsDir, 'scripts');
+  String extensionScriptDir(String appId) => p.join(extensionScriptsDir, appId);
+
+  /// 扩展脚本共享库目录（`xchat_api.py` helper，写进脚本的 PYTHONPATH）。
+  String get extensionScriptLibDir => p.join(extensionScriptsDir, '_lib');
+
+  /// shell 用的 Python 命令包装器（保证 `python` / `python3` / `pip` 都命中
+  /// 宿主选定的解释器，登录 shell 重写 PATH 也还能用）。
+  String get pythonBinDir => p.join(runtimeDir, 'pybin');
+
   /// Cached models.dev provider/model catalog snapshot.
   String get modelsDevFile => p.join(root, 'models_dev.json');
 
@@ -216,6 +227,7 @@ class AppPaths {
       projectsDir,
       notesDir,
       extensionsDir,
+      runtimeDir,
     ]) {
       final d = Directory(dir);
       if (!await d.exists()) {

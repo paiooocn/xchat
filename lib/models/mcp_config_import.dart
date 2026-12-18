@@ -82,16 +82,30 @@ class McpImportResult {
 }
 
 /// 解析一份 `mcp.json` 文本。
+///
+/// 也容忍 Agent 常见输出形态：Markdown 代码围栏（```json … ```）、
+/// 前后带一句解释文字的 JSON 块（自动挑出配对的 `{…}` 再解析）。
 McpImportResult parseMcpJson(String text) {
   final trimmed = text.trim();
   if (trimmed.isEmpty) {
     return McpImportResult(entries: const [], error: '没有内容：请粘贴 mcp.json 或选择文件');
   }
-  final Object? decoded;
-  try {
-    decoded = const JsonDecoder().convert(trimmed);
-  } catch (error) {
-    return McpImportResult(entries: const [], error: '不是合法 JSON：$error');
+  Object? decoded;
+  String? decodeError;
+  for (final candidate in _jsonCandidates(trimmed)) {
+    try {
+      decoded = const JsonDecoder().convert(candidate);
+      decodeError = null;
+      break;
+    } catch (error) {
+      decodeError ??= '$error';
+    }
+  }
+  if (decoded == null) {
+    return McpImportResult(
+      entries: const [],
+      error: '不是合法 JSON：${decodeError ?? '没有找到 JSON 对象'}',
+    );
   }
   final root = asMap(decoded);
   Map<String, Object?> servers;
@@ -113,6 +127,70 @@ McpImportResult parseMcpJson(String text) {
     return McpImportResult(entries: const [], error: '没找到可导入的 server（需要 command 或 url）');
   }
   return McpImportResult(entries: entries);
+}
+
+/// 依次尝试的 JSON 候选：原文 → 去围栏 → 文章里配对的 `{…}` 块（含 mcpServers 优先）。
+List<String> _jsonCandidates(String raw) {
+  final out = <String>[];
+  void add(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isNotEmpty && !out.contains(trimmed)) out.add(trimmed);
+  }
+
+  add(raw);
+  final unfenced = raw
+      .split('\n')
+      .where((line) => !RegExp(r'^\s*```').hasMatch(line))
+      .join('\n');
+  add(unfenced);
+
+  final blocks = <String>[];
+  for (final source in <String>[unfenced, raw]) {
+    for (var i = 0; i < source.length; i++) {
+      if (source.codeUnitAt(i) != 0x7B) continue;
+      final end = _balancedBraceEnd(source, i);
+      if (end > i) blocks.add(source.substring(i, end + 1));
+    }
+  }
+  blocks.sort((a, b) {
+    final aHas = a.contains('mcpServers') ? 0 : 1;
+    final bHas = b.contains('mcpServers') ? 0 : 1;
+    if (aHas != bHas) return aHas - bHas;
+    return b.length - a.length;
+  });
+  for (final block in blocks) {
+    add(block);
+  }
+  return out;
+}
+
+/// 从 `start`（必须是 `{`）找配对的 `}` 下标（跳过字符串与转义）；找不到返回 -1。
+int _balancedBraceEnd(String source, int start) {
+  var depth = 0;
+  var inString = false;
+  var escaped = false;
+  for (var i = start; i < source.length; i++) {
+    final ch = source.codeUnitAt(i);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch == 0x5C) {
+        escaped = true;
+      } else if (ch == 0x22) {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch == 0x22) {
+      inString = true;
+    } else if (ch == 0x7B) {
+      depth++;
+    } else if (ch == 0x7D) {
+      depth--;
+      if (depth == 0) return i;
+    }
+  }
+  return -1;
 }
 
 // ---------------------------------------------------------------- 单条 server
@@ -471,3 +549,89 @@ String sanitizeVarName(String raw) {
   if (!RegExp(r'^[A-Z_]').hasMatch(out)) out = 'V_$out';
   return out;
 }
+
+// ---------------------------------------------------------------- 给 Agent 的编写提示词
+
+/// 提示词内嵌的本地 MCP 样例配置（测试会用 [parseMcpJson] 真的解析它）。
+const String kMcpStdioAgentPromptExample = '''
+{
+  "mcpServers": {
+    "amap": {
+      "command": "npx",
+      "args": ["-y", "@amap/amap-maps-mcp-server"],
+      "env": {
+        "AMAP_MAPS_API_KEY": "REPLACE_WITH_YOUR_AMAP_MAPS_API_KEY"
+      }
+    }
+  }
+}
+''';
+
+/// 给 Agent 的提示词：让它按「扩展应用 → 导入 ▾ → 从 MCP 配置导入」能直接解析的
+/// 格式，写出一份**本地 MCP（stdio）**的 mcp.json（扩展页可查看 / 复制）。
+const String kMcpStdioAgentPrompt = '''
+你是一名 MCP 接入配置编写助手。请根据我提供的**本地 MCP server** 资料，写一份可直接导入 XChat 的 mcp.json 配置。
+这份配置随后会被粘贴进 XChat（扩展应用 → 导入 ▾ → 从 MCP 配置导入），自动生成「MCP · 本机进程（stdio）」扩展应用，所以请严格按下面的格式写。
+
+【输出要求】
+1. 只输出一个 JSON 对象（纯文本），不要寒暄、不要解释、不要用代码围栏包起来。
+2. 顶层固定是 {"mcpServers": {"<名称>": {…}}}，只放我指定的这一个 server。
+3. 本地 MCP（stdio）只认这几项：
+   - command：启动命令（npx / uvx / node / python / 可执行文件绝对路径）；
+   - args：启动参数数组，每一项一个字符串（如 ["-y", "@scope/package"]）；
+   - env：传给子进程的环境变量（可选，键和值都写成字符串）。
+4. 密钥 / API Key 一律写在 env 或 args 里（如 "AMAP_MAPS_API_KEY": "<Key>"、"--api-key=<Key>"、"--token <Key>"）：导入时 XChat 会自动把它们提取成环境变量槽位，定义里只留 \${VAR}，值写进本机保管库。不掌握真实值时写占位符（至少 8 位字母数字下划线，如 REPLACE_WITH_YOUR_AMAP_MAPS_API_KEY），不要编造看起来像真 key 的值。
+5. 不要编造包名 / 可执行文件 / 参数：不确定的命令或包名写清晰的占位符（如 REPLACE_WITH_PACKAGE_NAME）；非密钥的固定参数（如 --region cn）按资料原样写。
+6. server 名称用简短的中文或英文（1–20 个字符），会用来当扩展名与工具名前缀。
+
+【格式示例】
+$kMcpStdioAgentPromptExample
+
+【交付前自查】
+- 只输出 JSON，整段能被 JSON.parse 解析；
+- 顶层是 mcpServers，里面只有一个 server；
+- 有 command 和 args（args 是字符串数组），env 可选；
+- 密钥都放在 env 或 args 的 key/value 形态里（可被提取为槽位），没有藏在别处；
+- 不掌握的密钥写成 REPLACE_WITH_… 占位符，没有编造真 key；
+- 没有把 API Key 拼进 URL 或写进说明文字。
+''';
+
+/// 提示词内嵌的远程 MCP 样例配置（测试会用 [parseMcpJson] 真的解析它）。
+const String kMcpRemoteAgentPromptExample = '''
+{
+  "mcpServers": {
+    "demo-remote": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_YOUR_ACCESS_TOKEN"
+      }
+    }
+  }
+}
+''';
+
+/// 给 Agent 的提示词：让它写出一份**远程 MCP（HTTP/SSE）**的 mcp.json。
+const String kMcpRemoteAgentPrompt = '''
+你是一名 MCP 接入配置编写助手。请根据我提供的**远程 MCP server** 资料，写一份可直接导入 XChat 的 mcp.json 配置。
+这份配置随后会被粘贴进 XChat（扩展应用 → 导入 ▾ → 从 MCP 配置导入），自动生成「MCP · 远程服务」扩展应用，所以请严格按下面的格式写。
+
+【输出要求】
+1. 只输出一个 JSON 对象（纯文本），不要寒暄、不要解释、不要用代码围栏包起来。
+2. 顶层固定是 {"mcpServers": {"<名称>": {…}}}，只放我指定的这一个 server。
+3. 远程 MCP（Streamable HTTP / SSE）只认这几项：
+   - url：server 的 MCP 端点地址（完整 https://… 地址，按我给出的资料填，不要自己猜路径）；
+   - headers：可选，请求头对象（如 {"Authorization": "Bearer <Token>"}、{"X-API-Key": "<Key>"}）。
+4. 密钥 / 令牌一律写在 headers 的值里或 url 的查询参数里（如 "Authorization": "Bearer <Token>"、"?api_key=<Key>"）：导入时 XChat 会自动把它提取成环境变量槽位，定义里只留 \${VAR}，值写进本机保管库。不掌握真实值时写占位符（如 REPLACE_WITH_YOUR_ACCESS_TOKEN），不要编造。
+5. 不要编造 URL、请求头名或路径：不确定的用清晰占位符（如 REPLACE_WITH_MCP_ENDPOINT）并提醒我确认；如果资料里同时给了 Streamable HTTP 与 legacy SSE 两个地址，优先写 Streamable HTTP 地址。
+6. server 名称用简短的中文或英文（1–20 个字符），会用来当扩展名与工具名前缀。
+
+【格式示例】
+$kMcpRemoteAgentPromptExample
+
+【交付前自查】
+- 只输出 JSON，整段能被 JSON.parse 解析；
+- 顶层是 mcpServers，里面只有一个 server；
+- 有 url（完整 https 地址），headers 只在需要鉴权 / 自定义头时写；
+- 密钥只在 headers 的值或 url 查询串里，且写成占位符 / 可提取形态；
+- 没有把令牌写进 url 路径、没有编造端点。
+''';

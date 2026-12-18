@@ -875,3 +875,15 @@ data for current backend (SkSL). Found stages: Vulkan
   带 `additionalProperties` / `items`，`_coerceJsonContainer` 负责原样保留或把 JSON 字符串解析回
   对象；接入文档导入时嵌套示例必须识别成 object/array，不能一律归 string。旧扩展已存的
   string 类型不会自动迁移，需改类型或重新导入。
+
+- **登录 shell 会重排 PATH，别把「PATH 前置内置 Python」当唯一手段**：默认 shell 预设是
+  `/bin/bash -lc`，profile（`/etc/profile`、`/etc/profile.d`、`~/.profile`…）会重设或前置 PATH
+  （实测本机 `bash -lc` 把 `~/.local/bin` 提到了注入 PATH 之前）。做法：`_ShellTool.call` 里
+  既在 env 的 PATH 前置包装器目录，又在 POSIX bash 类 shell 的命令前再 `export PATH=…`；
+  外加把 Python 绝对路径写进 shell description 与「运行环境」段兜底。
+- **Windows 内置 Python 只有 `python.exe`，没有 `python3`**：shell 说明按平台写命令名
+  （`pythonCommandName`：Windows `python` / 其他 `python3`），并在数据根生成
+  python/python3/pip/pip3 包装器（`ensurePythonCommandShims`）避免模型写 `python3` 直接 command not found。
+- **扩展脚本的 stdout 协议不能被日志污染**：脚本里 `print()` 调试会破坏 JSON 解析
+  （`preprocess` 严格要求 `{"arguments": {...}}`）；提示词里要求调试写 stderr。
+  宿主一律按 stdout 解析、stderr 进失败原因，输出先 `redactSecrets` 再回模型/入日志。

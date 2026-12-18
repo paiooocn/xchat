@@ -175,6 +175,26 @@ bool isJsonContainerParamType(String type) => type == 'object' || type == 'array
 /// 支持的 HTTP 方法（固定列表，模型不能改）。
 const List<String> kHttpMethods = <String>['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'];
 
+/// HTTP API 封装的执行方式（每个接口选一种）：
+/// * [kExtExecHttp]：宿主按参数表直接构建并发出 HTTP 请求（默认）；
+/// * [kExtExecPreprocess]：先跑 Python 预处理脚本，把模型参数变换成参数表取值，
+///   再由宿主统一校验 / allowlist / 发请求；
+/// * [kExtExecScript]：由 Python 脚本完成整个调用（可多步 / 轮询，用 `xchat_api` helper）。
+const String kExtExecHttp = 'http';
+const String kExtExecPreprocess = 'preprocess';
+const String kExtExecScript = 'script';
+const List<String> kExtExecModes = <String>[
+  kExtExecHttp,
+  kExtExecPreprocess,
+  kExtExecScript,
+];
+
+String extExecLabel(String mode) => switch (mode) {
+      kExtExecPreprocess => '预处理脚本 + 宿主请求',
+      kExtExecScript => 'Python 脚本直调',
+      _ => '直接 HTTP',
+    };
+
 /// HTTP API 封装的一个**已声明的参数位**（模型只能填这里声明过的参数，I6）。
 class HttpParamSpec {
   HttpParamSpec({
@@ -267,6 +287,10 @@ class ExtensionToolState {
     List<HttpParamSpec>? params,
     this.bodyTemplate = '',
     List<String>? imageResultPaths,
+    this.execMode = kExtExecHttp,
+    this.scriptFile = '',
+    this.preprocess = '',
+    this.suggestScript = false,
   })  : inputSchema = inputSchema ?? const <String, Object?>{},
         params = params ?? <HttpParamSpec>[],
         imageResultPaths = imageResultPaths ?? <String>[];
@@ -309,8 +333,24 @@ class ExtensionToolState {
   /// 命中后宿主自动下载到沙箱 `downloads/` 并挂成工具消息的图像附件。
   List<String> imageResultPaths;
 
+  /// HTTP API 封装：执行方式（[kExtExecHttp] / [kExtExecPreprocess] / [kExtExecScript]）。
+  String execMode;
+
+  /// 脚本文件名（相对 `extensions/scripts/<appId>/`；空 = 按工具名派生）。
+  String scriptFile;
+
+  /// 预处理/脚本说明（人写或从接口文档导入；会拼进发给模型的说明里）。
+  String preprocess;
+
+  /// **不落盘**：导入时启发式判断「该接口建议用脚本执行」（只在导入预览里显示徽标）。
+  bool suggestScript;
+
   /// 该工具是不是一个 HTTP 接口定义。
   bool get isHttpEndpoint => urlTemplate.trim().isNotEmpty;
+
+  /// 该接口是否由脚本执行（预处理或脚本直调）。
+  bool get isScripted =>
+      execMode == kExtExecPreprocess || execMode == kExtExecScript;
 
   ExtensionToolState copyWith({
     String? name,
@@ -327,6 +367,10 @@ class ExtensionToolState {
     List<HttpParamSpec>? params,
     String? bodyTemplate,
     List<String>? imageResultPaths,
+    String? execMode,
+    String? scriptFile,
+    String? preprocess,
+    bool? suggestScript,
   }) =>
       ExtensionToolState(
         name: name ?? this.name,
@@ -343,6 +387,10 @@ class ExtensionToolState {
         params: params ?? this.params,
         bodyTemplate: bodyTemplate ?? this.bodyTemplate,
         imageResultPaths: imageResultPaths ?? this.imageResultPaths,
+        execMode: execMode ?? this.execMode,
+        scriptFile: scriptFile ?? this.scriptFile,
+        preprocess: preprocess ?? this.preprocess,
+        suggestScript: suggestScript ?? this.suggestScript,
       );
 
   Map<String, Object?> toJson() => pruneNulls(<String, Object?>{
@@ -364,6 +412,9 @@ class ExtensionToolState {
               .map((path) => path.trim())
               .where((path) => path.isNotEmpty)
               .toList(),
+        if (execMode != kExtExecHttp) 'exec': execMode,
+        if (scriptFile.trim().isNotEmpty) 'script': scriptFile.trim(),
+        if (preprocess.trim().isNotEmpty) 'preprocess': preprocess.trim(),
       });
 
   /// 是否有 HTTP 封装字段需要落盘（MCP 工具恒为 false ⇒ 旧文件字节不变）。
@@ -372,6 +423,9 @@ class ExtensionToolState {
       params.isNotEmpty ||
       bodyTemplate.trim().isNotEmpty ||
       imageResultPaths.isNotEmpty ||
+      execMode != kExtExecHttp ||
+      scriptFile.trim().isNotEmpty ||
+      preprocess.trim().isNotEmpty ||
       httpMethod.trim().toUpperCase() != 'GET';
 
   static ExtensionToolState? fromJson(Object? value) {
@@ -396,6 +450,11 @@ class ExtensionToolState {
       ],
       bodyTemplate: asString(json['body']) ?? '',
       imageResultPaths: asStringList(json['image_paths']),
+      execMode: kExtExecModes.contains(asString(json['exec']))
+          ? asString(json['exec'])!
+          : kExtExecHttp,
+      scriptFile: asString(json['script']) ?? '',
+      preprocess: asString(json['preprocess']) ?? '',
     );
   }
 }
@@ -658,6 +717,17 @@ String extensionToolModelDescription(
     if (body.isNotEmpty) {
       final clipped = body.length > 200 ? '${body.substring(0, 200)}…' : body;
       parts.add('固定 body 模板（宿主自动合并，可被同名参数覆盖）：$clipped');
+    }
+    if (tool.execMode == kExtExecPreprocess) {
+      parts.add('执行方式：宿主先运行 Python 预处理脚本把参数变换后，再请求该接口。');
+    } else if (tool.execMode == kExtExecScript) {
+      parts.add('执行方式：宿主运行 Python 脚本完成该接口调用（可多步/轮询）。');
+    }
+    final preprocess = tool.preprocess.trim();
+    if (preprocess.isNotEmpty) {
+      final clipped =
+          preprocess.length > 300 ? '${preprocess.substring(0, 300)}…' : preprocess;
+      parts.add('预处理说明：$clipped');
     }
   }
   final desc = tool.description.trim();
@@ -973,8 +1043,22 @@ String maskSecret(String value) {
 // ---------------------------------------------------------------- 定义导出
 
 /// 可安全导出/分享的扩展定义：**只有 `${VAR}` 引用，没有任何值**（I5）。
-Map<String, Object?> extensionExportPayload(List<ExtensionApp> apps) => <String, Object?>{
+///
+/// [scripts] 是 `appId → (脚本文件名 → 脚本文本)`：脚本化接口的脚本随定义一起
+/// 导出（脚本本身不应含密钥；泄漏自检也会扫脚本目录）。
+Map<String, Object?> extensionExportPayload(
+  List<ExtensionApp> apps, {
+  Map<String, Map<String, String>> scripts = const <String, Map<String, String>>{},
+}) =>
+    <String, Object?>{
       'version': 1,
       'note': r'不含任何密钥值；变量以 ${VAR} 引用的形式保留',
-      'extensions': apps.map((app) => app.toJson()).toList(),
+      'extensions': [
+        for (final app in apps)
+          <String, Object?>{
+            ...app.toJson(),
+            if ((scripts[app.id] ?? const <String, String>{}).isNotEmpty)
+              'scripts': scripts[app.id],
+          },
+      ],
     };

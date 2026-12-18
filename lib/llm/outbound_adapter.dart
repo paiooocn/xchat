@@ -34,6 +34,7 @@ Future<List<llm.ChatMessage>> buildChatMessages(
   Session session, {
   required ProviderConfig provider,
   List<SessionMessage>? messages,
+  String? systemNote,
 }) async {
   final source = messages ?? session.messages;
   // 任务式会话：user 消息的「任务标注」（`【任务：标题】`）落盘在
@@ -83,15 +84,21 @@ Future<List<llm.ChatMessage>> buildChatMessages(
     out.add(llm.ChatMessage.userParts(parts));
   }
 
+  var appliedSystemNote = false;
   for (final message in source) {
     switch (message.role) {
       case MessageRole.system:
         await flushToolImages();
         // `{sandbox}` in the system-prompt template is expanded to the session's
         // configured sandbox path.
-        out.add(llm.ChatMessage.system(
-          (message.content ?? '').replaceAll('{sandbox}', session.sandbox),
-        ));
+        final base = (message.content ?? '').replaceAll('{sandbox}', session.sandbox);
+        // 运行环境提示（如内置 Python）每轮动态追加，**不写回会话 XML**。
+        final note = (systemNote ?? '').trim();
+        final content = note.isEmpty || appliedSystemNote
+            ? base
+            : (base.trim().isEmpty ? note : '${base.trimRight()}\n\n$note');
+        if (note.isNotEmpty) appliedSystemNote = true;
+        out.add(llm.ChatMessage.system(content));
       case MessageRole.user:
         await flushToolImages();
         final premark = premarkOf(message.premark, message.taskId);
@@ -140,6 +147,10 @@ Future<List<llm.ChatMessage>> buildChatMessages(
     }
   }
   await flushToolImages();
+  final note = (systemNote ?? '').trim();
+  if (note.isNotEmpty && !appliedSystemNote) {
+    out.insert(0, llm.ChatMessage.system(note));
+  }
   return _enforceToolProtocol(out);
 }
 

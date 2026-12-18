@@ -327,3 +327,26 @@ UI 发消息
    或自动识别（图片字段名 / 图片扩展名 URL / `data:image`），`ExtensionHub._downloadResponseImages`
    下载进 `downloads/` 并 `bundle.addImages`（引擎挂成工具消息附件）；下载 URL 的 SSRF 防护 =
    allowlist 内主机放行、其余拒绝 loopback/私网/link-local。
+
+- **脚本化 HTTP 接口（v0.10.15）**：`ExtensionToolState.execMode` ∈ `http`（默认）/ `preprocess` / `script`，
+  脚本文件在 `<root>/extensions/scripts/<appId>/<file>.py`（`apps.json` 只存 `exec`/`script`/`preprocess`）。
+  `preprocess`：脚本收 stdin `{"args": {...}}`、stdout 返回 `{"arguments": {...}}`，宿主仍走
+  `buildHttpRequestSpec`（校验/枚举/`${VAR}`/allowlist/body 合并/发请求）——**不另开请求构建路径**；
+  `script`：脚本用 `xchat_api` helper（`extensions/scripts/_lib/xchat_api.py`，stdlib-only，宿主注入
+  `XCHAT_API_BASE/HEADERS/ALLOWED_HOSTS` 与槽位 env）自己发请求，stdout 返回
+  `{"text","images","files"}`（图片进 `bundle.addImages`、文件存 `downloads/`）。执行器在
+  `lib/agent/mcp/extension_script_runner.dart`（本期仅 Python 3，移动端无内置 Python ⇒ 脚本工具不注入），
+  协议/解析纯逻辑在 `lib/models/extension_script.dart`。审批等级**跟随工具配置**（A6），
+  输出/错误一律 `redactSecrets` + 20000 字截断；脚本随 `extensionExportPayload(scripts:)` 导出，
+  `scanLeaks` 也扫 scripts 目录。导入文档可选缩进行 `预处理：…`（→ 默认 `execMode=preprocess`）+
+  关键词启发式 `suggestScript` 徽标；`httpScriptToolAgentPrompt` 供复制给 Agent 写脚本，
+  编辑器「AI 生成草稿」走 `lib/llm/extension_script_assistant.dart`。
+- **会话内让模型优先用内置 Python（v0.10.15）**：①`AgentEngine` 每轮构造请求时给
+  `buildChatMessages(systemNote:)` 传一段动态「运行环境」（`agentRuntimeEnvironmentNote`，**不写回
+  会话 XML**），且**仅当本会话启用 shell 工具**（`enabledTools.contains('shell') &&
+  shellCommandsConfigured && 桌面端`）才注入；②`shell` 工具 description 把 Python 段前置，
+  Windows 写 `python`、POSIX `python3`；③`_ShellTool.call` 前置写好的命令包装器目录
+  （`AppPaths.pythonBinDir`，`ensurePythonCommandShims` 生成 python/python3/pip/pip3）+ POSIX
+  登录 shell 在命令前 `export PATH=…`（profile 重排 PATH 也能命中）+ env PATH 前置；
+  ④命令里用了非宿主选定解释器的绝对路径时结果头部加一行纠偏提示（`pythonInterpreterWarning`）。
+  **不做 `run_python` 工具**（用户拍板 B3）、不改默认专长工具清单（B6）。

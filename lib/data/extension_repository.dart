@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import '../core/app_paths.dart';
 import '../core/json_utils.dart';
 import '../models/extension_app.dart';
+import '../models/extension_script.dart';
 import 'atomic_file.dart';
 
 /// 一次装载的结果。
@@ -97,6 +98,75 @@ class ExtensionRepository {
     );
   }
 
+  /// ---- 脚本化接口的脚本文件（`extensions/scripts/<appId>/<file>`）----
+
+  /// 读一个脚本文件；不存在 / 读失败返回 `null`。
+  Future<String?> readScript(String appId, String fileName) async {
+    final safe = _safeScriptName(fileName);
+    if (safe.isEmpty || appId.trim().isEmpty) return null;
+    return _readText(p.join(paths.extensionScriptDir(appId), safe));
+  }
+
+  /// 写一个脚本文件（纯文本，原子写）。
+  Future<void> saveScript(String appId, String fileName, String content) async {
+    final safe = _safeScriptName(fileName);
+    if (safe.isEmpty || appId.trim().isEmpty) return;
+    final file = p.join(paths.extensionScriptDir(appId), safe);
+    await Directory(p.dirname(file)).create(recursive: true);
+    await writeAtomic(file, content);
+  }
+
+  /// 某扩展的全部脚本（文件名 → 内容）；导出与编辑器回读用。
+  Future<Map<String, String>> loadScripts(String appId) async {
+    final out = <String, String>{};
+    if (appId.trim().isEmpty) return out;
+    final dir = Directory(paths.extensionScriptDir(appId));
+    try {
+      if (!await dir.exists()) return out;
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final content = await _readIfSmall(entity.path);
+        if (content != null) out[p.basename(entity.path)] = content;
+      }
+    } catch (_) {
+      // 读不了就当没有脚本（不影响定义加载）。
+    }
+    return out;
+  }
+
+  /// 删除某扩展的全部脚本目录（删扩展时清理）。
+  Future<void> deleteScripts(String appId) async {
+    if (appId.trim().isEmpty) return;
+    try {
+      final dir = Directory(paths.extensionScriptDir(appId));
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (_) {
+      // 清理失败不影响扩展删除。
+    }
+  }
+
+  /// 写/刷新 `extensions/scripts/_lib/xchat_api.py` 并返回该目录（写进脚本 PYTHONPATH）。
+  Future<String> ensureScriptLib() async {
+    final dir = paths.extensionScriptLibDir;
+    try {
+      final file = p.join(dir, kXchatApiHelperModule);
+      final existing = await _readText(file);
+      if (existing != kXchatApiHelperSource) {
+        await Directory(dir).create(recursive: true);
+        await writeAtomic(file, kXchatApiHelperSource);
+      }
+    } catch (_) {
+      // 写不了也把它当 PYTHONPATH 条目返回（宿主不因此失败）。
+    }
+    return dir;
+  }
+
+  static String _safeScriptName(String fileName) {
+    final base = p.basename(fileName.trim().replaceAll('\\', '/'));
+    if (base == '.' || base == '..') return '';
+    return base.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_');
+  }
+
   Future<void> saveVault(Map<String, String> vault) async {
     final payload = <String, Object?>{
       'vars': <String, String>{
@@ -176,6 +246,7 @@ class ExtensionRepository {
       ('会话 XML', _textFiles(paths.sessionsDir, const <String>{'.xml'})),
       ('日志', _textFiles(paths.logsDir, const <String>{'.log', '.txt'})),
       ('扩展定义', <String>[paths.extensionAppsFile]),
+      ('扩展脚本', _scriptFiles(paths.extensionScriptsDir)),
     ];
     for (final (category, files) in groups) {
       for (final file in files) {
@@ -229,6 +300,21 @@ class ExtensionRepository {
     } catch (_) {
       return const <String>[];
     }
+  }
+
+  /// 递归列脚本文件（扩展脚本目录下的所有文件）。
+  List<String> _scriptFiles(String dir) {
+    final out = <String>[];
+    try {
+      final root = Directory(dir);
+      if (!root.existsSync()) return out;
+      for (final entity in root.listSync(recursive: true, followLinks: false)) {
+        if (entity is File) out.add(entity.path);
+      }
+    } catch (_) {
+      // 忽略：扫不了就少扫几份。
+    }
+    return out;
   }
 
   Future<String?> _readIfSmall(String file) async {

@@ -35,6 +35,26 @@ String pipIndexName(String url) {
   return '自定义';
 }
 
+/// shell 里推荐使用的 Python 命令名（Windows 只有 `python`，POSIX 用 `python3`）。
+String pythonCommandName({required bool isWindows}) => isWindows ? 'python' : 'python3';
+
+/// 会话系统提示词里动态追加的「运行环境」段（**只在会话启用了 shell 时注入**，
+/// 不写回会话 XML；每轮用当前定位到的解释器生成）。
+String agentRuntimeEnvironmentNote({
+  required PythonRuntime? python,
+  bool isWindows = false,
+}) {
+  final cmd = pythonCommandName(isWindows: isWindows);
+  final pythonLine = python == null
+      ? '当前未检测到可用的 Python 3 解释器。'
+      : '本机有 Python 3（${python.version.isEmpty ? '版本未知' : python.version}，'
+          '${python.originLabel}）：解释器绝对路径 ${python.executable}。'
+          '需要 Python 时优先用它：在 shell 里先试 `$cmd`（Windows 用 `python`）；'
+          'pip 包目录 ${python.packagesDir}（PYTHONPATH 已注入，不需要再装到系统/用户目录）。'
+          '不要改用系统 `/usr/bin/python3` 或其他自己找的解释器。';
+  return '【运行环境】\n- Python：$pythonLine';
+}
+
 /// 一个可用的 Python 3 解释器。
 class PythonRuntime {
   const PythonRuntime({
@@ -156,6 +176,93 @@ class PythonRuntime {
     }
   }
 }
+
+/// 写/刷新 shell 用的 Python 命令包装器目录（[binDir]，通常是 `AppPaths.pythonBinDir`）：
+/// `python` / `python3` / `pip` / `pip3` 全部指向定位到的解释器绝对路径。
+///
+/// 这样无论登录 shell 的 profile 怎么重排 PATH、也不管平台自带哪个文件名，
+/// 模型执行 `python3 xxx.py`（或 `python xxx.py`）都命中宿主选定的解释器。
+/// 已存在且内容一致时跳过；失败不抛异常（返回 false，调用方降级成直接用它）。
+Future<bool> ensurePythonCommandShims(PythonRuntime runtime, String binDir) async {
+  final key = '$binDir|${runtime.executable}';
+  if (_shimCache.contains(key)) return true;
+  try {
+    final dir = Directory(binDir);
+    await dir.create(recursive: true);
+    final exe = runtime.executable;
+    final files = <String, String>{};
+    if (Platform.isWindows) {
+      final quote = exe.replaceAll('"', '""');
+      final pythonCmd = '@echo off\r\n"$quote" %*\r\n';
+      files['python.cmd'] = pythonCmd;
+      files['python3.cmd'] = pythonCmd;
+      final pipCmd = '@echo off\r\n"$quote" -m pip %*\r\n';
+      files['pip.cmd'] = pipCmd;
+      files['pip3.cmd'] = pipCmd;
+    } else {
+      final quote = exe.replaceAll("'", "'\\''");
+      final pythonSh = '#!/bin/sh\nexec \'$quote\' "\$@"\n';
+      files['python'] = pythonSh;
+      files['python3'] = pythonSh;
+      final pipSh = '#!/bin/sh\nexec \'$quote\' -m pip "\$@"\n';
+      files['pip'] = pipSh;
+      files['pip3'] = pipSh;
+    }
+    for (final entry in files.entries) {
+      final file = File(p.join(dir.path, entry.key));
+      final existing = await file.exists() ? await file.readAsString() : null;
+      if (existing != entry.value) {
+        await file.writeAsString(entry.value, flush: true);
+        if (!Platform.isWindows) {
+          try {
+            await Process.run('chmod', <String>['755', file.path]);
+          } catch (_) {
+            // 没 chmod 也能靠 sh 解释器直接执行；失败不影响后续尝试。
+          }
+        }
+      }
+    }
+    _shimCache.add(key);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+final Set<String> _shimCache = <String>{};
+
+/// 命令里用了**非当前解释器**的绝对路径时，给模型的一行纠偏提示（B4）。
+///
+/// 只认绝对路径调用（`/usr/bin/python3`、`C:\\Python\\python.exe` 等）：
+/// 裸 `python3` / `python` 已经被 PATH 包装器兑到宿主选定的解释器，无需提醒。
+String? pythonInterpreterWarning(String command, PythonRuntime? runtime) {
+  if (runtime == null) return null;
+  final matches = <String>[
+    for (final m in _pythonAbsPathRe.allMatches(command)) m.group(0)!,
+  ];
+  if (matches.isEmpty) return null;
+  String normalize(String path) =>
+      path.replaceAll('\\', '/').replaceAll(RegExp(r'/+'), '/').toLowerCase();
+  final home = normalize(runtime.home).replaceAll(RegExp(r'/$'), '');
+  final listed = <String>[];
+  for (final raw in matches) {
+    final path = normalize(raw.replaceAll('"', '').replaceAll("'", ''));
+    if (path == home || path.startsWith('$home/') || path == normalize(runtime.executable)) {
+      continue;
+    }
+    if (!listed.contains(raw.trim())) listed.add(raw.trim());
+  }
+  if (listed.isEmpty) return null;
+  final cmd = pythonCommandName(isWindows: Platform.isWindows);
+  return '[环境提示] 命令里用了非宿主选定的解释器：${listed.join(' / ')}。'
+      '本机推荐 Python 3（${runtime.originLabel}）在 ${runtime.executable}，'
+      '在 shell 里直接写 `$cmd`（Windows 用 `python`）即可命中它。';
+}
+
+final RegExp _pythonAbsPathRe = RegExp(
+  r'''(?:[A-Za-z]:\\[^\s'"|&;]*python[0-9.]*(?:\.exe)?|/[^\s'"|&;]*python[0-9.]*)''',
+  caseSensitive: false,
+);
 
 /// 解释器定位：内置（应用包/开发态）→ 系统 PATH → 用户自定义。
 class PythonRuntimeLocator {

@@ -225,6 +225,13 @@ HTTP API 封装表单额外要求：`host allowlist`（从 URL 模板自动带�
 
 ### 4.6 从 `mcp.json` 导入（Claude Desktop / Cursor 格式）
 
+> **v0.10.16 补**：MCP（本地 stdio / 远程 HTTP-SSE）也有给 Agent 的编写提示词
+> （`kMcpStdioAgentPrompt` / `kMcpRemoteAgentPrompt`，内嵌示例可被 `parseMcpJson` 一次解析），
+> 入口在扩展页顶栏提示词菜单与 MCP 导入弹窗；`parseMcpJson` 容忍代码围栏 / 前后说明文字；
+> 导入弹窗新增「导入并部署」= 创建后连接 server、同步工具清单并启用全部工具。
+> 另有 `kExtensionAgentImportSystemPrompt`（生成扩展应用导入提示词的系统提示词）：
+> 设为会话系统提示词后在会话里描述目标服务，Agent 按类型输出可复制给另一 Agent 的「目标提示词」。
+
 `AppBar → 导入 ▾ → 从 MCP 配置导入（mcp.json）`：粘贴或选文件 → 解析 `mcpServers`
 （`command/args/env` 与 `url/headers` 两种形态都认）→ 逐条预览：
 

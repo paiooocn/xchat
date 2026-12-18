@@ -127,6 +127,8 @@ class AgentEngine {
         : session.tools
             .where((t) => t != 'web_search' || session.webSearchEnabled)
             .toList();
+    final pythonRuntime = await _locatePython();
+    final pipCacheDir = AppPaths.isReady ? AppPaths.instance.pipCacheDir : null;
     final registry = llm.ToolRegistry(BuiltinTools.build(
       sandbox: session.sandbox,
       enabled: enabledTools,
@@ -134,10 +136,10 @@ class AgentEngine {
       proxy: config.proxy,
       shellEnabled: config.shellCommandsConfigured,
       shellExec: config.shellExec,
-      pythonRuntime: await _locatePython(),
+      pythonRuntime: pythonRuntime,
       pipIndexes: config.pipIndexUrls,
       pythonExtraPaths: config.pythonExtraPaths,
-      pipCacheDir: AppPaths.isReady ? AppPaths.instance.pipCacheDir : null,
+      pipCacheDir: pipCacheDir,
       maxAttachmentBytes: config.maxAttachmentBytes,
     ));
     // `read_file` 的批量预算（200k 字符）远高于 ToolRegistry 默认的 24000 字符
@@ -151,11 +153,29 @@ class AgentEngine {
           sessionTools: enabledTools,
           sandbox: session.sandbox,
           sessionId: session.id,
+          pythonRuntime: pythonRuntime,
+          proxy: config.proxy,
+          pipIndexes: config.pipIndexUrls,
+          pythonExtraPaths: config.pythonExtraPaths,
+          pipCacheDir: pipCacheDir,
         ) ??
         ExtensionToolBundle();
     if (!extBundle.isEmpty) {
       registry.registerAll(extBundle.tools);
     }
+
+    // B1：只有本会话**真的启用了 shell 工具**时才在系统消息里追加「运行环境」
+    // 段（内置 Python 路径 / 优先用它）——普通会话不注入，避免模型以为可以执行
+    // 命令。该段每轮动态生成、不写回会话 XML（路径随机器与安装位置而变）。
+    final shellActive = enabledTools.contains('shell') &&
+        config.shellCommandsConfigured &&
+        (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
+    final runtimeNote = shellActive
+        ? agentRuntimeEnvironmentNote(
+            python: pythonRuntime,
+            isWindows: Platform.isWindows,
+          )
+        : null;
 
     final turnStartedAt = DateTime.now();
     // shell「未登记命令」的基础等级：默认取配置（2 级，可设 3 级）；清理/删除
@@ -199,7 +219,11 @@ class AgentEngine {
 
         final request = llm.ChatRequest(
           model: session.model,
-          messages: await buildChatMessages(session, provider: providerConfig),
+          messages: await buildChatMessages(
+            session,
+            provider: providerConfig,
+            systemNote: runtimeNote,
+          ),
           tools: registry.definitions,
           temperature: session.params.temperature,
           topP: session.params.topP,

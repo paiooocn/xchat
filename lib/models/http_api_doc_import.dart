@@ -110,6 +110,15 @@ final RegExp _baseUrlLineRe = RegExp(
 );
 final RegExp _bodyLineRe = RegExp(r'^body\s*[：:]\s*(.+)$', caseSensitive: false);
 
+/// 接口行下面可选的 `预处理：…` 说明（该接口需要脚本做输入变换 / 多步调用）。
+final RegExp _preprocessLineRe = RegExp(r'^预处理\s*[：:]\s*(.+)$');
+
+/// 启发式「建议脚本执行」关键词（只给导入预览提示，不改执行方式）。
+final RegExp _scriptSuggestRe = RegExp(
+  r'base64|本地文件|文件路径|上传|签名|sign|md5|sha1|sha256|hmac|轮询|poll|异步|task_id|zip|压缩|批量|转码|下载文件',
+  caseSensitive: false,
+);
+
 /// 解析一份给 Agent 的 HTTP 接入文档。
 HttpApiDocImport parseHttpApiDoc(String text) {
   final raw = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
@@ -188,8 +197,9 @@ HttpApiDocImport parseHttpApiDoc(String text) {
       // 说明 = 方法前面的中文标签（剥掉列表符 / 「第一步」）
       var description = _cleanLabel(line.substring(0, match.start));
 
-      // 往后看几行：body 示例 / 兜底说明
+      // 往后看几行：body 示例 / 预处理说明 / 兜底说明
       String? bodyRaw;
+      String? preprocessRaw;
       String? lookahead;
       for (var j = i + 1; j < lines.length && j <= i + 6; j++) {
         final next = lines[j];
@@ -202,6 +212,11 @@ HttpApiDocImport parseHttpApiDoc(String text) {
         final bodyMatch = _bodyLineRe.firstMatch(trimmed);
         if (bodyMatch != null) {
           bodyRaw = bodyMatch.group(1)!.trim();
+          continue;
+        }
+        final preMatch = _preprocessLineRe.firstMatch(trimmed);
+        if (preMatch != null) {
+          preprocessRaw = preMatch.group(1)!.trim();
           continue;
         }
         lookahead ??= trimmed;
@@ -242,6 +257,11 @@ HttpApiDocImport parseHttpApiDoc(String text) {
       }
 
       final toolName = _toolNameFrom(method, template, usedNames);
+      final hasPreprocess = preprocessRaw != null && preprocessRaw.isNotEmpty;
+      final suggestScript = hasPreprocess ||
+          _scriptSuggestRe.hasMatch(
+            '$description\n${preprocessRaw ?? ''}\n${bodyRaw ?? ''}',
+          );
       tools.add(ExtensionToolState(
         name: toolName,
         description: description,
@@ -250,6 +270,11 @@ HttpApiDocImport parseHttpApiDoc(String text) {
         httpMethod: method,
         urlTemplate: template,
         params: params,
+        // 文档里写了「预处理：」⇒ 该接口默认用「预处理脚本 + 宿主请求」；
+        // 只命中关键词 ⇒ 保持直接 HTTP，仅在导入预览里给「建议脚本执行」提示。
+        execMode: hasPreprocess ? kExtExecPreprocess : kExtExecHttp,
+        preprocess: preprocessRaw ?? '',
+        suggestScript: suggestScript,
       ));
     }
   }
@@ -570,6 +595,7 @@ const String kHttpApiDocAgentPrompt = '''
   · 说明写在 METHOD 前面（方法之后不要再写说明）；这个中文说明是**工具级「说明」**，只描述该接口自身是做什么的（如“条目列表”“条目详情”“新增条目”），一个接口一句话，不要写成整个服务的调用流程，也不要重复「典型流程」的内容；
   · 与应用地址同源的接口写相对路径（如 `/admin/api/questionnaires`），跨域接口写完整 URL；
   · 路径参数、查询参数用 `{name}` 占位：`GET /v1/items/{slug}`、`GET /v1/items?page={page}&size={size}`；占位名只能是字母、数字、下划线；
+  · 可选「预处理」行：如果某接口需要输入预处理（如本地图片转 base64、算签名、把扁平参数拼成深嵌套 body）或多步调用（先上传、再提交、再轮询），在该接口行下面缩进两格写一行 `预处理：<一句话说明脚本要做什么>`；解析器会给该接口默认选「预处理脚本 + 宿主请求」，并在导入预览里提示需要脚本。不需要的接口整行省略，不要写空的占位行；
   · 需要请求体的接口（POST / PUT / PATCH），在接口行下面缩进两格写一行 `body: {…}` 合法 JSON 示例：键名即参数名，值的类型决定参数类型（字符串 / 整数 / 小数 / true、false / 嵌套对象 `{…}` / 数组 `[…]`），字符串里的说明写在尖括号里（如 `"content": "<整份 md>"`）。嵌套对象/数组会原样作为 JSON 对象/数组参数发出，所以接口要求嵌套 body 时直接照真实结构写，例如 `body: {"model": "wan2.7-image-pro", "input": {"messages": [{"role": "user", "content": [{"text": "<画面描述>"}]}]}, "parameters": {"size": "2K", "n": 1}}`。示例里不要写注释、不要写省略号；
   · 只列真实存在的接口，一个接口一行，每个接口最多一行 body。
 

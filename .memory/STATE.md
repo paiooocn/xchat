@@ -1,5 +1,140 @@
 # STATE — 进度交接
 
+## 2026-12-18 · v0.10.16：MCP（本地 / 远程）提示词导入部署 + 生成导入提示词的系统提示词
+
+- 版号 `pubspec.yaml` / `lib/core/app_version.dart` → **0.10.16+1**（未跑测试、未提交）。
+- **MCP 提示词导入**（`lib/models/mcp_config_import.dart`）：
+  - 新增 `kMcpStdioAgentPromptExample` / `kMcpStdioAgentPrompt`（本地 stdio：command/args/env，
+    密钥写在 env 或 args `--key=…`，占位符 `REPLACE_WITH_…`）与
+    `kMcpRemoteAgentPromptExample` / `kMcpRemoteAgentPrompt`（远程：url/headers，密钥写在 headers
+    或查询串）；两段提示词各自内嵌一份能被 `parseMcpJson` 一次解析成功的示例 JSON。
+  - `parseMcpJson` 容错：新增 `_jsonCandidates` / `_balancedBraceEnd`，支持 Agent 常见输出
+    （Markdown 代码围栏、前后带解释文字的 JSON 块，含 `mcpServers` 的候选优先）。
+- **部署**（`lib/ui/pages/extensions_page.dart` `_McpImportDialog`）：
+  - 弹窗新增「查看给 Agent 的编写提示词」（`mcp-prompt-open`）与「导入并部署」
+    （`mcp-import-deploy`）：逐个 `createExtension` → 写保管库密钥 → `hub.syncTools` →
+    把同步到的工具全部 `enabled=true` → `state.touchExtensions()`；失败收集为
+    「部署失败：…（定义已创建，可在详情页点同步工具清单重试）」。原「导入所选」保持只建定义。
+- **提示词弹窗 / 入口**（`lib/ui/pages/extensions_page.dart`）：
+  - 顶栏单个 HTTP 提示词图标按钮改为提示词菜单 `extension-prompt-menu`（HTTP API 接入文档 /
+    本地 MCP / 远程 MCP / 生成导入提示词的系统提示词）。
+  - 抽出共用 `_PromptTextPanel`；`showHttpApiDocAgentPromptDialog` key 不变；
+    新增 `showMcpAgentPromptDialog(initialKind:)`（`mcp-prompt-dialog` / `mcp-prompt-tab-stdio` /
+    `mcp-prompt-tab-remote` / `mcp-prompt-text` / `mcp-prompt-copy` / `mcp-prompt-close`）
+    与 `showExtensionImportSystemPromptDialog`（`ext-import-system-prompt-*`）。
+- **系统提示词**（新增 `lib/models/extension_import_prompt.dart`）：
+  `kExtensionAgentImportSystemPrompt` —— 设为会话系统提示词后描述目标服务，Agent 判定类型
+  （本地 MCP / 远程 MCP / HTTP API）并按三类导入格式规范输出可复制给另一 Agent 的「目标提示词」；
+  格式规范与 `parseMcpJson` / `parseHttpApiDoc` 逐条对齐（改动解析规则时需三处同步）。
+- 测试：`test/mcp_import_test.dart` +（围栏/前后文字容错 2 例 + 两段提示词示例解析 2 例）；
+  `test/extensions_page_test.dart` 更新 HTTP 提示词入口为菜单，新增 3 例（MCP 提示词两 Tab 查看/复制、
+  系统提示词查看/复制、MCP 导入弹窗打开提示词 + 「导入并部署」用 `_FakeSession` 验证工具同步并启用）。
+- 文档：`FEATURES.md` §7 扩展应用行、`docs/EXTENSION_APPS_DESIGN.md` §4.6。
+- **怎么验证（待用户执行）**：
+  `flutter analyze --no-pub lib test`；
+  `flutter test --no-pub test/mcp_import_test.dart test/extensions_page_test.dart
+  test/http_api_doc_import_test.dart test/app_version_test.dart`；
+  `dart run tool/gen_memory_index.dart`（新增 `extension_import_prompt.dart` 等符号，刷新 MAP.yaml）；
+  真机：扩展页顶栏提示词菜单 → 本地/远程 MCP 提示词复制给 Agent → 输出贴进「从 MCP 配置导入」→
+  「导入并部署」应连接 server、同步并按启用全部工具；系统提示词设为会话系统提示词后描述目标服务
+  应输出对应类型的「目标提示词」。
+- **遗留 / 注意**：「导入并部署」依赖本机命令（npx/uvx）与网络，失败不删定义；`.memory/MAP.yaml`
+  未刷新（需跑生成器）；`.memory/ARCHITECTURE.md` 未改（仅新增纯常量文件与提示词菜单）。
+- **追加（同日）**：`extensions_page_test` 的「导入并部署」用例原来用固定 `tapIO`（12 轮）
+  等不到链式真实 I/O（建扩展 → 写保管库 → 同步工具 → 写盘）完成就断言 → 改为按结果轮询
+  （最多 40 轮 pump + `runAsync` 短延迟，见到工具 enabled 即停）。已跑：
+  `flutter test --no-pub test/mcp_import_test.dart test/extensions_page_test.dart
+  test/http_api_doc_import_test.dart test/app_version_test.dart` → **33/33 通过**；
+  `flutter analyze --no-pub`（改动的 5 个文件）→ No issues found。
+
+## 2026-12-18 · v0.10.15：http_api 脚本化工具 + 会话优先内置 Python
+
+- 版号 `pubspec.yaml` / `lib/core/app_version.dart` → **0.10.15+1**（未提交、未打标签、未推送）。
+- **A. 脚本化 HTTP 接口**（用户拍板 A1–A10，A6 都跟随工具审批等级）：
+  - 模型：`ExtensionToolState` 新增 `execMode`（`http`/`preprocess`/`script`）、`scriptFile`、`preprocess`、
+    不落盘的 `suggestScript`；`extensionToolModelDescription` 加执行方式 / 预处理说明。
+  - 纯逻辑 `lib/models/extension_script.dart`：脚本文件名派生、`xchat_api.py` helper（stdlib-only）、
+    stdin/stdout 协议解析（preprocess `{"arguments":{...}}`；script `{"text","images","files"}`）、
+    `extensionScriptEnvVars`、`httpScriptToolAgentPrompt`（复制给 Agent 写脚本的提示词）。
+  - 运行时：`lib/agent/mcp/extension_script_runner.dart`（Process.start Python，stdin JSON，超时杀进程）；
+    `ExtensionHub._callHttpScript`（preprocess → 仍走 `_callHttp` 构建/allowlist/发请求；
+    script → helper 直调，图片进 `addImages`，files 存 `downloads/`；输出脱敏 + 截断）；
+    `buildTools` 新增 pythonRuntime/proxy/pip 配置参数，`AgentEngine` 传入。
+  - 存储：`AppPaths.extensionScriptsDir/extensionScriptDir/extensionScriptLibDir`；
+    `ExtensionRepository` 新增 readScript/saveScript/loadScripts/deleteScripts/ensureScriptLib，
+    `scanLeaks` 扫脚本目录；`extensionExportPayload(apps, scripts: …)` 导出带脚本；
+    `AppState.deleteExtension` 删脚本目录。
+  - 导入：`parseHttpApiDoc` 解析接口行下 `预处理：`（→ `execMode=preprocess` / `preprocess` 文本）+
+    关键词启发式 `suggestScript`；`kHttpApiDocAgentPrompt` 加「预处理」行约定；
+    导入预览显示执行方式 / 建议脚本 / 预处理说明。
+  - UI `lib/ui/pages/extensions_page.dart`：接口卡新增 执行方式下拉 / 预处理说明；
+    `preprocess|script` 时显示脚本区（编辑脚本弹窗 `_ScriptEditorDialog`：脚本正文、测试参数 JSON、
+    AI 生成草稿（`lib/llm/extension_script_assistant.dart` 用 `appFeatureTarget`）、测试运行
+    （`runExtensionScript` + 解析输出）、复制给 Agent 的脚本编写提示词）；编辑器保存时写脚本文件。
+  - A10：先只实现 Python 执行器；`extension_script_runner.dart` 已把执行器隔离成一层，
+    后续要接 Lua 执行器只需在这里加分支（协议/UI 不变）；移动端无内置 Python ⇒ 脚本工具不注入。
+- **B. 会话优先内置 Python**（B1–B6，B3 不加 `run_python`、B6 不改默认工具）：
+  - `lib/core/python_runtime.dart`：`pythonCommandName`、`agentRuntimeEnvironmentNote`（运行环境段）、
+    `ensurePythonCommandShims`（`<root>/runtime/pybin/{python,python3,pip,pip3}` 包装器）、
+    `pythonInterpreterWarning`（命令里用非选定解释器的绝对路径时纠偏）。
+  - `AgentEngine`：每轮定位一次 python 并传给 BuiltinTools/ExtensionHub；
+    **仅当会话启用 shell 且桌面端**时把运行环境段经 `buildChatMessages(systemNote:)` 动态追加到
+    system 消息（不写回会话 XML）。
+  - `_ShellTool`：description 的 Python 段前置（Windows 写 `python`）；call 里写包装器 + env PATH
+    前置 + POSIX 登录 shell 命令前 `export PATH=…`；结果头附纠偏提示行。
+- **追加（同日）**：`lib/ui/pages/pip_packages_page.dart` 新增卡片「Agent 会话里的 Python 提示（运行环境）」：
+  说明「启用 shell + 桌面端才注入 / 不开 shell 不注入 / 每轮动态生成、不写回会话 XML」，
+  并用 `agentRuntimeEnvironmentNote(python: _runtime, isWindows: Platform.isWindows)` 原样展示当前注入内容
+  （`Key('pip-agent-env-note')`），另注明 shell PATH 包装器目录前置。`flutter analyze --no-pub lib test` → No issues found。
+- **未做 / 注意**：已跑 `flutter analyze --no-pub lib test` → **No issues found**（修掉 1 warning
+  unawaited_return_in_try_block、2 info 字符串多余转义、2 info use_build_context_synchronously）；
+  未跑 `flutter test`；未加新测试；
+  旧已保存扩展的接口默认 `execMode=http` 不受影响；脚本化接口在移动端不注入；
+  脚本里打印到 stdout 会破坏协议（提示词要求调试走 stderr）。
+- **怎么验证（待用户执行）**：
+  `flutter analyze --no-pub lib test`；`flutter test --no-pub test/extension_app_test.dart
+  test/extension_http_test.dart test/extension_hub_test.dart test/extensions_page_test.dart
+  test/http_api_doc_import_test.dart test/python_runtime_test.dart test/app_version_test.dart`；
+  `dart run tool/gen_memory_index.dart`；真机：扩展编辑器给接口选 preprocess/script → 写/生成脚本 →
+  测试运行 → 会话工具表勾选该扩展 → 调用；会话启用 shell 后问模型用哪个 python（应为内置路径）。
+
+## 2026-12-18 · 设计讨论（未实现）：http_api 脚本化工具（预处理 / 多步调用）
+
+- 需求（用户）：http_api 输入需要预处理时 agent 还得现写脚本；希望导入接口文档阶段就考虑，
+  部分工具能通过脚本调用 API（程序自带内置 Python）。**只讨论方案、不实现**。
+- 方案结论（待用户拍板，未落任何代码）：
+  - 缺口：现有 httpApi 工具 = 单次请求（`buildHttpRequestSpec` → `_callHttp`），缺输入派生
+    （文件→base64、签名、嵌套 body）、多步流程（上传→提交→轮询→下载）、输出加工；agent
+    现写脚本走 `shell` 拿不到槽位密钥、不复用、无审批/脱敏记录。
+  - 推荐：`ExtensionToolState` 加执行方式 `http`（不变）/`preprocess`（脚本只产出请求片段，
+    宿主照旧校验 allowlist(I6)、发请求、处理二进制/图片/脱敏）/`script`（脚本直调，多步；
+    配 stdlib-only helper 模块，读 env 的 base/鉴权/允许主机）。脚本 stdin JSON 传参、
+    stdout JSON 协议、stderr 进失败信息、超时杀进程、输出过 `redactSecrets`+截断；
+    模型 schema 仍用 `HttpParamSpec` 参数表（鉴权字段照旧剔除）；解释器复用
+    `PythonRuntimeLocator`/`childEnvironment()`。
+  - 导入阶段：文档格式加可选 `预处理：` 行 + 关键词启发式「建议脚本执行」徽标；
+    `preprocessNote` 同时进工具 description；更新 `kHttpApiDocAgentPrompt`，新增
+    `kHttpScriptToolAgentPrompt`（复制给 Agent 写脚本，与现有文档提示词同构）；不在解析器里
+    调 LLM 生成代码。
+  - 脚本落盘 `<root>/extensions/scripts/<appId>/<tool>.py`，apps.json 只记
+    `exec`/`script`/`preprocess`；导出带脚本、`scanLeaks` 扫 scripts 目录；移动端无内置
+    Python ⇒ 脚本模式工具不注入（同 stdio MCP 口径）。
+  - 分期：S1 模型/导入提示/编辑器字段 → S2 `preprocess` 运行时 → S3 `script` 运行时；
+    Dart 内建简单变换（body 嵌套 target / 文件 base64）列为可选后置。
+  - 待拍板：是否两档都做、`预处理：` 文档约定行、B2 allowlist 强制程度、脚本生成入口、
+    审批默认等级（B1=2 / B2=3）、导出与自检、移动端处理。
+- 追加讨论（同日）：会话里如何让 LLM 优先用内置 Python（未实现）。
+  - 现状：只有 `shell` 工具 description 末尾提了一句「可用 Python 3（内置，绝对路径…）」；
+    系统提示词里没有任何运行环境信息；`kDefaultExpertiseTools` 不含 `shell`。
+  - 机制风险：默认 shell 是 `/bin/bash -lc`（登录 shell），profile 会重排/前置 PATH
+    （实测本机 `bash -lc` 把 `~/.local/bin` 排到注入 PATH 前）→ PATH 前置不保证；
+    Windows 内置 runtime 是 `python.exe`，工具说明却写 `python3`。
+  - 建议：①`AgentEngine.run` 里动态注入一段「运行环境」进 system 消息（不落盘，含内置
+    python 绝对路径 / `python3`（Win `python`）/ pip 包目录 / 优先内置）；②shell description
+    把 python 段前置；③机制兜底：默认 bash 改 `-c` 或在命令外包 `export PATH=…`、
+    生成 `<root>/runtime/bin` wrapper、可选新增 `run_python` 工具（直接 Process.start 绝对
+    解释器）；④结果头部纠偏提示（实际命中非内置解释器时）。
+
 ## 2026-12-10 · release: v0.10.9
 
 - 版号 `dist/bump_version.sh -m 0.10.9 -c` → **0.10.9+1**（`pubspec.yaml` +

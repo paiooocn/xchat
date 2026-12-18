@@ -130,4 +130,61 @@ void main() {
     expect(snakeUpper('api-key'), 'API_KEY');
     expect(snakeUpper('1abc'), 'V_1ABC');
   });
+
+  group('Agent 输出容错（代码围栏 / 前后说明）', () {
+    test('Markdown 代码围栏包着的 JSON 也能解析', () {
+      final result = parseMcpJson('''
+```
+{"mcpServers": {"demo": {"command": "npx", "args": ["-y", "demo-mcp"]}}}
+```
+''');
+      expect(result.ok, isTrue, reason: result.error);
+      expect(result.entries.single.serverName, 'demo');
+      expect(result.entries.single.kind, ExtensionKind.mcpStdio);
+    });
+
+    test('前后带解释文字时自动挑出 JSON 块', () {
+      final result = parseMcpJson(
+        '好的，这是配置（请把 KEY 换成真实值）：\n'
+        '{"mcpServers": {"remote": {"url": "https://mcp.example.com/mcp", '
+        '"headers": {"Authorization": "Bearer REPLACE_WITH_YOUR_TOKEN"}}}}\n'
+        '导入后记得填槽位。',
+      );
+      expect(result.ok, isTrue, reason: result.error);
+      final entry = result.entries.single;
+      expect(entry.kind, ExtensionKind.mcpRemote);
+      expect(entry.extracted.url, 'https://mcp.example.com/mcp');
+    });
+  });
+
+  group('给 Agent 的 MCP 配置编写提示词', () {
+    test('本地 MCP 提示词内嵌示例能被 parseMcpJson 一次解析成功', () {
+      expect(kMcpStdioAgentPrompt, contains(kMcpStdioAgentPromptExample));
+      expect(kMcpStdioAgentPrompt, contains('command'));
+      expect(kMcpStdioAgentPrompt, contains('mcpServers'));
+      final result = parseMcpJson(kMcpStdioAgentPromptExample);
+      expect(result.ok, isTrue, reason: result.error);
+      final entry = result.entries.single;
+      expect(entry.kind, ExtensionKind.mcpStdio);
+      expect(entry.serverName, 'amap');
+      expect(entry.extracted.executable, 'npx');
+      expect(entry.extracted.args, contains('@amap/amap-maps-mcp-server'));
+      // 占位密钥被提成槽位（值只进保管库）
+      expect(entry.extracted.env['AMAP_MAPS_API_KEY'], r'${AMAP_MAPS_API_KEY}');
+      expect(entry.secrets.single.varName, 'AMAP_MAPS_API_KEY');
+    });
+
+    test('远程 MCP 提示词内嵌示例能被 parseMcpJson 一次解析成功', () {
+      expect(kMcpRemoteAgentPrompt, contains(kMcpRemoteAgentPromptExample));
+      expect(kMcpRemoteAgentPrompt, contains('url'));
+      final result = parseMcpJson(kMcpRemoteAgentPromptExample);
+      expect(result.ok, isTrue, reason: result.error);
+      final entry = result.entries.single;
+      expect(entry.kind, ExtensionKind.mcpRemote);
+      expect(entry.extracted.url, 'https://mcp.example.com/mcp');
+      expect(entry.extracted.headers['Authorization'], startsWith('Bearer '));
+      expect(entry.extracted.headers['Authorization'], contains(r'${'));
+      expect(entry.secrets.single.where, 'headers.Authorization');
+    });
+  });
 }
