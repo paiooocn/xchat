@@ -748,8 +748,15 @@ shell 产出 PNG → attach_image 校验（沙箱/格式/体积）→ 落盘 att
 
 **搜索只走 L3**：`web_search` 与手动搜索页都经 `BuiltinTools.search` →
 `_searchOne`，在隐藏 WebView 中加载引擎的 SERP URL 再解析；引擎顺序即回退策略
-（前一个引擎被拦/改版就顺延到下一个）。解析脚本来源优先级：内联 `extractScript` >
+（前一个引擎被拦/改版就顺延到下一个）。`web_search` 显式指定 `engine` 时只使用对应的
+已启用引擎，禁用关键词改写。解析脚本来源优先级：内联 `extractScript` >
 `ScriptRegistry` 命中（内置 baidu/bing/duckduckgo/google/sogou）> 引擎 CSS 选择器动态生成。
+
+**Bing 首页表单**适用于内置模板和只含 `q` 的标准 Bing 搜索。离屏 WebView 用自身的
+浏览器标识打开首页，填写原词并提交站点的 GET 表单。表单不可用时加载配置的原词 URL。
+自定义市场、筛选或分页参数仍走模板。每页核对 Bing 域名、路径和解码后的 `q`。开启过滤时，
+首页为空或整页无匹配就用原词重试一次，后续页偏离查询则停止翻页。按页验证后保留自然结果
+的原始顺序，仍解包跳转、去重和限制摘要长度。手动搜索的原始模式跳过相关性判断和重试。
 
 **多页聚合**：单页 SERP 通常只有 ~10 条，且首页含赞助/遮蔽结果。搜索会按
 「下一页」选择器（脚本 `next_selector` 优先，其次引擎配置 `next_selector`）继续加载
@@ -846,8 +853,8 @@ webview_fetch(outline) → webview_fetch(html, selector) → 写脚本
 - 翻页诊断落盘：页数未达请求值时把 query/URL/`next_selector`/每页条数与新增数追加到
   `<logs>/webview/paging.log`（`PagedExtraction.trace`），供事后判断是「引擎拒绝翻页」
   还是「我们的触发失败」。
-- 截图/落盘用同一 UA：`captureHtml` 也设置桌面 Chrome UA —— 否则引擎返回的是另一个
-  （lite）变体，dump 出来的分页链接形态与搜索时看到的并不一致，调试时会被带偏。
+- `captureHtml` 与搜索使用相同的浏览器标识和 Bing 首页表单流程。诊断时会重新加载页面，
+  内容可能与上一次搜索不同。
 
 ### 19.8 手动搜索页（GUI 验证台）
 

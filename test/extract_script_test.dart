@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:xchat/agent/tools/bing_search.dart';
 import 'package:xchat/agent/tools/builtin_tools.dart';
 import 'package:xchat/agent/tools/webview_extractor.dart';
 import 'package:xchat/models/extract_script.dart';
@@ -199,6 +200,67 @@ void main() {
       ).note!;
       expect(note, contains('实际解析 2 页'));
       expect(note, contains('结果集与上一页相同'));
+    });
+  });
+
+  group('Bing search navigation', () {
+    const query = '2027年春节海边旅行推荐';
+
+    test('web_search never silently substitutes a disabled or unknown engine', () async {
+      final engines = SearchEngineConfig.defaults()..first.enabled = false;
+      final tool = BuiltinTools.build(
+        sandbox: '.',
+        enabled: ['web_search'],
+        searchEngines: engines,
+      ).single;
+      for (final id in ['bing', 'unknown']) {
+        final result = await tool.call({'query': query, 'engine': id});
+        expect(result, 'ERROR: 未找到已启用的搜索引擎 $id');
+      }
+    });
+
+    test('uses the original query for the preset and plain Bing searches', () {
+      final engine = SearchEngineConfig.defaults().firstWhere((e) => e.id == 'bing');
+      final url = BuiltinTools.searchUrl(engine, query)!;
+      expect(url.queryParameters['q'], query);
+      expect(BingSearch.useForm(url), isTrue);
+      expect(BingSearch.useForm(Uri.https('www.bing.com', '/search', {'q': query})), isTrue);
+      expect(BingSearch.matches('https://www.bing.com/search?q=$query&form=QBLH', query), isTrue);
+      expect(BingSearch.matches('https://cn.bing.com/search?first=11&q=$query', query), isTrue);
+    });
+
+    test('does not override custom markets, filters or other domains', () {
+      for (final url in [
+        'https://www.bing.com/search?q=x&mkt=en-US',
+        'https://cn.bing.com/search?q=x&filters=abc',
+        'https://cn.bing.com/search?q=x&first=11',
+        'https://cn.bing.com/search?q=x&q=y',
+        'https://cn.bing.com/images/search?q=x',
+        'https://cn.bing.com.evil.example/search?q=x',
+        'https://notbing.com/search?q=x',
+        'http://cn.bing.com/search?q=x',
+        'https://cn.bing.com/search?q=',
+      ]) {
+        expect(BingSearch.useForm(Uri.parse(url)), isFalse, reason: url);
+      }
+    });
+
+    test('rejects stale results and mismatched navigation', () {
+      expect(BingSearch.matches('https://cn.bing.com/search?q=old', query), isFalse);
+      expect(BingSearch.matches('https://www.bing.com/?q=$query', query), isFalse);
+      expect(BingSearch.matches('https://example.com/search?q=$query', query), isFalse);
+      expect(BingSearch.matches('https://www.bing.com/search?q=old&q=$query', query), isFalse);
+      expect(BingSearch.matches('about:blank', query), isFalse);
+    });
+
+    test('keeps special characters intact through URL and form encoding', () {
+      const text = 'C++ & Dart #1 "春节"\n测试';
+      final url = Uri.https('www.bing.com', '/search', {'q': text});
+      expect(BingSearch.matches(url.toString().replaceAll('+', '%20'), text), isTrue);
+      expect(BingSearch.matches(url.toString(), 'C & Dart #1 "春节" 测试'), isFalse);
+      for (final submit in [false, true]) {
+        expect(BingSearch.formScript(text, submit: submit), contains(jsonEncode(text)));
+      }
     });
   });
 

@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:webview_all/webview_all.dart';
 
+import 'bing_search.dart';
 import 'browser_session.dart';
+import 'search_filter.dart';
 
 /// Thrown when the page came back as a captcha / bot-challenge wall.
 class WebViewBlockedException implements Exception {
@@ -185,9 +187,7 @@ class WebViewExtractor {
   /// Loads [url] and returns the rendered `outerHTML` of the document.
   ///
   /// Used to dump a page to disk for offline inspection when extraction fails.
-  /// The desktop-Chrome UA is applied here too: without it the engine serves a
-  /// *different* (lite) variant than the one [evaluatePaged] searches, which
-  /// makes a dump actively misleading when debugging pagination.
+  /// Use the same navigation as [evaluatePaged] for Bing diagnostics.
   Future<String> captureHtml(
     Uri url, {
     String waitSelector = '',
@@ -203,20 +203,13 @@ class WebViewExtractor {
     final session = await _ensure();
     final controller = session.controller;
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await _applyUserAgent(controller);
-    final loaded = Completer<void>();
-    await controller.setNavigationDelegate(NavigationDelegate(
-      onPageFinished: (_) {
-        if (!loaded.isCompleted) loaded.complete();
-      },
-    ));
-    await controller.loadRequest(url, headers: _requestHeaders);
-    try {
-      await loaded.future.timeout(timeout);
-    } on TimeoutException {
-      // A partial render is still useful for a dump.
+    if (BingSearch.useForm(url)) {
+      await _openBing(controller, url, timeout);
+    } else {
+      await _applyUserAgent(controller);
+      await _loadAndWait(controller, url, timeout);
+      await _patchFingerprint(controller);
     }
-    await _patchFingerprint(controller);
     if (waitSelector.trim().isNotEmpty) {
       await _waitFor(controller, waitSelector.trim(), timeout);
     }
@@ -243,12 +236,16 @@ class WebViewExtractor {
   /// "the selector matched" is no evidence that the page advanced. A page that
   /// stayed identical stops paging and is reported via [PagedExtraction.note]
   /// instead of silently shortening the result list.
+  ///
+  /// [verifyBingPages] retries a mismatched first page once with the same
+  /// query. The manual raw view leaves this off to show the original response.
   Future<PagedExtraction> evaluatePaged(
     Uri url,
     String js, {
     String readySelector = '',
     String nextSelector = '',
     int maxPages = 1,
+    bool verifyBingPages = false,
     Duration timeout = const Duration(seconds: 30),
   }) =>
       _serial(() => _evaluatePaged(
@@ -257,6 +254,7 @@ class WebViewExtractor {
             readySelector: readySelector,
             nextSelector: nextSelector,
             maxPages: maxPages,
+            verifyBingPages: verifyBingPages,
             timeout: timeout,
           ));
 
@@ -266,12 +264,13 @@ class WebViewExtractor {
     required String readySelector,
     required String nextSelector,
     required int maxPages,
+    required bool verifyBingPages,
     required Duration timeout,
   }) async {
     final session = await _ensure();
     final controller = session.controller;
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await _applyUserAgent(controller);
+    final bingQuery = BingSearch.useForm(url) ? url.queryParameters['q'] : null;
 
     final pages = maxPages < 1 ? 1 : maxPages;
     final all = <Map<String, Object?>>[];
@@ -281,14 +280,21 @@ class WebViewExtractor {
     var stalled = '';
     var strategy = '';
 
-    await _primeSession(controller, url);
-    await _loadAndWait(controller, url, timeout);
-    await _patchFingerprint(controller);
+    if (bingQuery != null) {
+      trace.add(await _openBing(controller, url, timeout));
+    } else {
+      await _applyUserAgent(controller);
+      await _primeSession(controller, url);
+      await _loadAndWait(controller, url, timeout);
+      await _patchFingerprint(controller);
+    }
     if (await _looksBlocked(controller)) {
       throw WebViewBlockedException(url.toString());
     }
 
-    for (var page = 0; page < pages; page++) {
+    var retried = false;
+    while (fetched < pages) {
+      final page = fetched;
       if (page > 0) {
         final advanced = await _advance(
           controller,
@@ -303,15 +309,41 @@ class WebViewExtractor {
         }
         strategy = advanced.strategy;
         trace.add('第 ${page + 1} 页：via ${advanced.strategy}');
-        await _patchFingerprint(controller);
+        if (bingQuery == null) await _patchFingerprint(controller);
         if (await _looksBlocked(controller)) {
-          throw WebViewBlockedException(url.toString());
+          if (bingQuery == null) throw WebViewBlockedException(url.toString());
+          stalled = 'Bing 翻页时要求验证，已保留之前的结果';
+          break;
         }
       }
       if (readySelector.trim().isNotEmpty) {
         await _waitFor(controller, readySelector.trim(), timeout);
       }
+      if (bingQuery != null && !BingSearch.matches(await _currentHref(controller), bingQuery)) {
+        if (page == 0) throw StateError('Bing 返回的页面与本次查询不符');
+        stalled = 'Bing 翻页后的查询词发生变化，已保留之前的结果';
+        break;
+      }
       final items = decodeResults(await controller.runJavaScriptReturningResult(js));
+      if (bingQuery != null && verifyBingPages && !SearchFilter.matchesPage(bingQuery, items)) {
+        if (await _looksBlocked(controller)) throw WebViewBlockedException(url.toString());
+        final reason = items.isEmpty ? 'Bing 未返回网页结果' : 'Bing 返回的整页结果与查询无关';
+        if (page > 0) {
+          stalled = reason;
+          break;
+        }
+        if (retried) {
+          if (items.isNotEmpty) throw StateError('$reason，已用原词重试一次');
+          // Let the normal empty-page path collect diagnostics for manual searches.
+          stalled = reason;
+          break;
+        }
+        retried = true;
+        trace.add('$reason，原词重试');
+        trace.add(await _openBing(controller, url, timeout));
+        if (await _looksBlocked(controller)) throw WebViewBlockedException(url.toString());
+        continue;
+      }
       fetched++;
       var added = 0;
       for (final item in items) {
@@ -532,11 +564,43 @@ class WebViewExtractor {
     return value.replaceAll(r'\"', '"').trim();
   }
 
-  /// Loads [url] and waits for the main frame to finish (bounded by [timeout]).
-  Future<void> _loadAndWait(
+  /// Let Bing's own form choose the market, form fields and referrer. Do
+  /// not overwrite the browser's session cookies or navigator properties.
+  Future<String> _openBing(WebViewController controller, Uri url, Duration timeout) async {
+    final query = url.queryParameters['q']!;
+    await _applyUserAgent(controller, native: true);
+    final home = Uri.parse(url.origin);
+    await _loadAndWait(controller, home, timeout);
+    if (await _looksBlocked(controller)) throw WebViewBlockedException(home.toString());
+
+    final filled = await _eval(controller, BingSearch.formScript(query, submit: false));
+    if (probeFound(filled)) {
+      // Let the homepage's input handlers update their search context.
+      await Future<void>.delayed(const Duration(milliseconds: 650));
+      await _navigateAndWait(controller, timeout, () async {
+        final sent = await _eval(controller, BingSearch.formScript(query, submit: true));
+        return probeFound(sent);
+      });
+      if (BingSearch.matches(await _currentHref(controller), query)) return 'Bing 首页表单';
+      if (await _looksBlocked(controller)) throw WebViewBlockedException(url.toString());
+    }
+    // A different homepage layout may lack the form. Keep the configured
+    // search URL and original query in that case.
+    await _loadAndWait(controller, url, timeout);
+    return 'Bing 搜索 URL';
+  }
+
+  Future<void> _loadAndWait(WebViewController controller, Uri url, Duration timeout) =>
+      _navigateAndWait(controller, timeout, () async {
+        await controller.loadRequest(url, headers: _requestHeaders);
+        return true;
+      });
+
+  /// Register the delegate before either a form submission or a URL load.
+  Future<void> _navigateAndWait(
     WebViewController controller,
-    Uri url,
     Duration timeout,
+    Future<bool> Function() navigate,
   ) async {
     final loaded = Completer<void>();
     await controller.setNavigationDelegate(NavigationDelegate(
@@ -544,7 +608,7 @@ class WebViewExtractor {
         if (!loaded.isCompleted) loaded.complete();
       },
     ));
-    await controller.loadRequest(url, headers: _requestHeaders);
+    if (!await navigate()) return;
     try {
       await loaded.future.timeout(timeout);
     } on TimeoutException {
@@ -552,18 +616,16 @@ class WebViewExtractor {
     }
   }
 
-  Future<void> _applyUserAgent(WebViewController controller) async {
+  Future<void> _applyUserAgent(WebViewController controller, {bool native = false}) async {
     try {
-      await controller.setUserAgent(_ua);
+      await controller.setUserAgent(native ? null : _ua);
     } catch (_) {
       // Some engines refuse UA overrides — not fatal.
     }
   }
 
-  /// Re-declares the JS-visible identity (`navigator.*`) to match [_ua] after
-  /// each navigation: the underlying engine is WebKitGTK, so a UA override
-  /// alone leaves `navigator.platform`/`userAgentData` telling a different
-  /// story — engines (Bing) fingerprint that and serve a degraded SERP.
+  /// Only for pages using the desktop UA override. Standard Bing searches
+  /// keep the WebView's own navigator properties throughout navigation.
   ///
   /// Best-effort by design: patches cannot reach scripts that read `navigator`
   /// before injection, so the caller must not depend on them.
@@ -626,42 +688,16 @@ class WebViewExtractor {
   return 'ok';
 })()''';
 
-  /// Warms the browser session on [url]'s host once per session, so the first
-  /// search runs in a warmed context like a real user's: the engine's homepage
-  /// has been opened and its market cookies are in place (Bing ranks a
-  /// `11月…` query differently for a fresh, market-less session).
-  ///
-  /// Best-effort — a failed warm-up must never abort the actual request.
+  /// Warm other engines once per session. Bing loads its own form instead.
   Future<void> _primeSession(WebViewController controller, Uri url) async {
     final host = url.host;
     if (host.isEmpty || !_primed.add(host)) return;
     try {
       final origin = Uri(scheme: url.scheme, host: host);
       await _loadAndWait(controller, origin, const Duration(seconds: 15));
-      final seed = _localeCookieJs(host);
-      if (seed.isNotEmpty) await _eval(controller, seed);
     } catch (_) {
       // Warm-up is best-effort.
     }
-  }
-
-  /// Market/locale cookies seeded on the engine host, JS-run on the page so
-  /// they belong to the right domain and jar.
-  static String _localeCookieJs(String host) {
-    if (host.endsWith('bing.com')) {
-      return '''
-(function () {
-  var list = [
-    'SRCHHPGUSR=SRCHLANG=zh-Hans&NEWWND=0&BRW=W&BRH=S&CW=1512&CH=824&DPR=1&UTC=480&DM=0&EXLTT=1',
-    '_EDGE_S=mkt=zh-cn&ui=zh-cn&F=1'
-  ];
-  for (var i = 0; i < list.length; i++) {
-    document.cookie = list[i] + '; path=/; max-age=31536000';
-  }
-  return 'ok';
-})()''';
-    }
-    return '';
   }
 
   /// Releases the offscreen session (idempotent).

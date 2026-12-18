@@ -13,6 +13,7 @@ import '../../models/extract_script.dart';
 import '../../models/proxy_config.dart';
 import '../../models/search_engine_config.dart';
 import '../../models/shell_exec.dart';
+import 'bing_search.dart';
 import 'browser_session.dart';
 import 'file_ops.dart';
 import 'image_attach.dart';
@@ -34,7 +35,7 @@ class BuiltinTools {
     'glob': '按通配符匹配文件路径',
     'shell': '执行 shell 命令（桌面端，工作目录=沙箱）',
     'http_fetch': '抓取网页/接口文本内容',
-    'web_search': '联网搜索（隐藏 WebView 渲染 SERP 后解析，可绕开反爬/验证码）',
+    'web_search': '联网搜索（隐藏 WebView，可指定搜索引擎）',
     'webview_fetch': '用隐藏 WebView 加载 URL 并返回渲染后的内容（outline/html/text）',
     'webview_extract': '用隐藏 WebView 按解析脚本提取结构化结果',
     'webview_script_mount': '挂载/更新页面解析脚本（持久化，相同 URL 自动复用）',
@@ -635,11 +636,16 @@ class BuiltinTools {
 
   static LlmTool _webSearch(List<SearchEngineConfig> searchEngines) => FunctionTool(
         name: 'web_search',
-        description: '联网搜索并返回标题/链接/摘要（在隐藏 WebView 中渲染 SERP 后解析，可绕开反爬/验证码）。'
-            'query 请用精炼关键词（不要整句长问题），结果已过滤广告/跳转链接/无关内容。',
+        description: '用隐藏 WebView 联网搜索，返回标题、链接和摘要。'
+            '用户指定搜索引擎时请设置 engine，并保留用户提供的原始搜索词。',
         parameters: objectSchema(
           properties: {
             'query': stringSchema(description: '搜索关键词'),
+            'engine': stringSchema(
+              description: '仅使用指定的引擎 ID，保持原词。可选：'
+                  '${searchEngines.where((e) => e.enabled && e.isReady).map((e) => e.id).join('、')}。'
+                  '省略时按配置顺序回退。',
+            ),
             'max_results': integerSchema(description: '结果数量', minimum: 1, maximum: 20),
             'pages': integerSchema(
               description: '聚合的 SERP 页数（覆盖引擎配置，1–10）',
@@ -652,11 +658,17 @@ class BuiltinTools {
         handler: (args) async {
           final query = '${args['query'] ?? ''}'.trim();
           if (query.isEmpty) return 'ERROR: query required';
+          final id = '${args['engine'] ?? ''}'.trim();
+          final engines = id.isEmpty
+              ? searchEngines
+              : searchEngines.where((e) => e.enabled && e.isReady && e.id == id).take(1).toList();
+          if (engines.isEmpty) return 'ERROR: 未找到已启用的搜索引擎 $id';
           final max = (args['max_results'] as num?)?.toInt() ?? 8;
           final pages = (args['pages'] as num?)?.toInt();
           final outcome = await search(
-            searchEngines: searchEngines,
+            searchEngines: engines,
             query: query,
+            allowRewrite: id.isEmpty,
             max: max,
             pages: pages,
           );
@@ -690,10 +702,12 @@ class BuiltinTools {
     bool raw = false,
     int? pages,
     bool diagnose = false,
+    bool allowRewrite = true,
   }) async {
-    Future<WebSearchOutcome> run(String q) async {
+    final enabled = searchEngines.where((e) => e.enabled && e.isReady);
+    Future<WebSearchOutcome> run(String q, Iterable<SearchEngineConfig> engines) async {
       final errors = <String>[];
-      for (final engine in searchEngines.where((e) => e.enabled && e.isReady)) {
+      for (final engine in engines) {
         try {
           final outcome = await _searchOne(
             engine: engine,
@@ -721,15 +735,21 @@ class BuiltinTools {
       );
     }
 
-    final outcome = await run(query);
-    if (!filter || outcome.results.isNotEmpty) return outcome;
+    final outcome = await run(query, enabled);
+    if (!allowRewrite || raw || !filter || outcome.results.isNotEmpty) return outcome;
+    // Standard Bing searches already retry the original query in the WebView.
+    final rewritable = enabled.where((e) {
+      final uri = searchUrl(e, query);
+      return uri != null && !BingSearch.useForm(uri);
+    }).toList();
+    if (rewritable.isEmpty) return outcome;
     // Long natural-language queries are the easiest target for cloaking, and a
     // date-leading query (`11月-3月国内…`) is misread by the engines (SERPs
     // anchor on the leading token) — retry with rewritten keywords: qualifiers
     // moved behind the intent words, then a keyword-only form.
     for (final variant in SearchFilter.retryQueries(query)) {
       outcome.errors.add('no usable results for the original query, retrying with: $variant');
-      final retry = await run(variant);
+      final retry = await run(variant, rewritable);
       if (retry.results.isNotEmpty) return retry;
     }
     return outcome;
@@ -850,12 +870,14 @@ class BuiltinTools {
     // Paged extraction: follows the "next" link up to [pages] times, merging
     // every page into one de-duplicated list.
     final count = (pages ?? engine.pageCount).clamp(1, 10);
+    final verifyBing = !raw && filter && BingSearch.useForm(uri);
     final paged = await extractor.evaluatePaged(
       uri,
       script.body,
       readySelector: script.readySelector,
       nextSelector: _nextSelector(script, engine),
       maxPages: count,
+      verifyBingPages: verifyBing,
     );
     final decoded = _unwrapLinks(paged.items, uri);
     final List<Map<String, Object?>> results;
@@ -865,7 +887,11 @@ class BuiltinTools {
       results = decoded;
       dropped = 0;
     } else {
-      final matched = filter ? SearchFilter.usable(query, decoded) : SearchFilter.dedupe(decoded);
+      // Bing validates the entire page before merging. Retain its organic
+      // ranking even when an individual excerpt uses different vocabulary.
+      final matched = filter
+          ? SearchFilter.usable(query, decoded, checkRelevance: !verifyBing)
+          : SearchFilter.dedupe(decoded);
       results = max == null ? matched : matched.take(max).toList();
       dropped = decoded.length - matched.length;
     }

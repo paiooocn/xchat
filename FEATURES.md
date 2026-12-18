@@ -273,7 +273,7 @@ Documents/XChat/                  # 数据根（AppPaths）
 | `shell` | command, timeout_seconds | 执行命令，工作目录=沙箱（桌面端；需启用+审批） |
 | `attach_image` | path | 沙箱内图片附加到对话（下一轮可见） |
 | `http_fetch` | url, max_chars | GET 抓取 URL，HTML 转纯文本（可走代理） |
-| `web_search` | query, max_results, pages | 隐藏 WebView 搜索（§6），多引擎回退、多页聚合 |
+| `web_search` | query, engine, max_results, pages | 隐藏 WebView 搜索（§6），可指定引擎、多页聚合 |
 | `datetime` | — | 本地 + UTC 当前时间 |
 | `webview_fetch` | url, mode(outline\|html\|text), selector, wait_selector, max_chars | 隐藏 WebView 渲染页面取内容 |
 | `webview_extract` | url, script_id 或 inline script, max_results | 按脚本提取结构化结果（验证脚本） |
@@ -359,7 +359,11 @@ Documents/XChat/                  # 数据根（AppPaths）
 
 ### 6.2 搜索流程
 
-- 引擎列表按顺序回退（配置顺序即回退策略），支持启用/禁用（含调试用禁用引擎）。
+- 默认按配置顺序尝试已启用的引擎。指定 `engine` 时只用该 ID 对应的引擎，保留原词。
+  例如 `{"engine":"bing","query":"2027年春节海边旅行推荐","pages":1,"max_results":10}`。
+- 标准 Bing 搜索在 WebView 中提交首页搜索表单，核对每页的查询词。开启相关性过滤时，
+  首页为空或整页无匹配会用原词再搜一次。通过检查的页面按原有顺序保留网页结果。
+  WebView 使用独立会话，结果可能与已登录的浏览器不同。
 - 流程：加载引擎 SERP URL（URL 模板 `{query}` 占位）→ 等 `ready_selector` 出现 →
   按脚本/选择器解析条目（title/url/snippet）→ 过滤链：跳转链接解包、去重、相关性过滤
   （SearchFilter）、按 max_results 截断。
@@ -369,7 +373,7 @@ Documents/XChat/                  # 数据根（AppPaths）
   上下文）→ ②页内 `location.assign(href)` → ③Dart 侧 loadRequest；每轮必须等**结果集
   真变化**才算前进；「白跑一轮」属正常（引擎会重写 pager href），最多重试 3 轮后报因。
 - 翻页诊断追加到 `logs/webview/paging.log`；提取为空时页面 HTML 落盘
-  `logs/webview/last.html`；dump 用与搜索相同的桌面 Chrome UA。
+  `logs/webview/last.html`。Bing 诊断与搜索使用相同的表单和 WebView 设置。
 - 脚本求值须用 `runJavaScriptReturningResult`（不能用 callAsyncJavaScript，会丢 IIFE 返回值）。
 
 ### 6.3 解析脚本注册表（ScriptRegistry）

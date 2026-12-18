@@ -296,6 +296,9 @@ features:
   - id: web_search
     title: "隐藏 WebView 搜索与页面提取"
     files:
+      - "lib/agent/tools/builtin_tools.dart"
+      - "lib/agent/tools/bing_search.dart"
+      - "assets/scripts/bing.json"
       - "lib/agent/tools/webview_tools.dart"
       - "lib/agent/tools/webview_extractor.dart"
       - "lib/agent/tools/browser_session.dart"

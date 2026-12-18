@@ -133,23 +133,14 @@ class SearchEngineConfig {
     'webview': 'https://www.google.com/search?q={query}&num=20',
   };
 
-  /// Bing SERP pinned to the Chinese market: without `mkt/setlang/ensearch`
-  /// the session may land on the international SERP, whose query
-  /// understanding anchors on a leading number/date token
-  /// (`11月-3月…` → `Windows 11`).
+  /// The built-in fallback URL for layouts without the Bing homepage form.
   static const _bingTemplate =
       'https://cn.bing.com/search?q={query}&mkt=zh-CN&setlang=zh-hans&ensearch=0';
 
-  /// Upgrades a persisted bing template that predates the locale parameters.
-  static String _withBingLocale(String template) {
-    if (!template.contains('{query}') ||
-        !template.contains('bing.com') ||
-        template.contains('mkt=')) {
-      return template;
-    }
-    final joiner = template.contains('?') ? '&' : '?';
-    return '$template${joiner}mkt=zh-CN&setlang=zh-hans&ensearch=0';
-  }
+  /// Only the old built-in URL needs migration. Keep explicit filters and
+  /// other markets intact, including templates for unrelated domains.
+  static String _withBingLocale(String template) =>
+      template == 'https://cn.bing.com/search?q={query}' ? _bingTemplate : template;
 
   /// The built-in engines offered by default, in fallback order.
   static List<SearchEngineConfig> defaults() => <SearchEngineConfig>[

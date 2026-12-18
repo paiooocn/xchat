@@ -70,6 +70,20 @@ class SearchFilter {
     return hits >= 2 || (wanted.length <= 3 && hits >= 1);
   }
 
+  /// Bing may echo the exact query above a completely unrelated page. Check
+  /// titles and snippets before merging pages, without reranking the hits.
+  /// For a date-led query, avoid counting the year and the overlapping 年春
+  /// in a calendar as evidence of 春节海边旅行.
+  static bool matchesPage(String query, List<Map<String, Object?>> items) {
+    final topic = query.trim().replaceFirst(_leadingTime, '').trim();
+    final wanted = terms(topic).any(_isStrong) ? topic : query;
+    return items.any((item) => isRelevant(
+          wanted,
+          '${item['title'] ?? ''}',
+          '${item['snippet'] ?? ''}',
+        ));
+  }
+
   /// Drops unusable entries: empty, in-page anchors, engine-internal links.
   static bool isJunk(String title, String url) {
     if (title.isEmpty || url.isEmpty) return true;
@@ -79,7 +93,8 @@ class SearchFilter {
   }
 
   /// Junk / duplicate / irrelevant filter + snippet capping. [seen] may span
-  /// engines for cross-engine de-duplication.
+  /// engines for cross-engine de-duplication. Set [checkRelevance] to false
+  /// for pages that have already been checked as a whole.
   ///
   /// Does **not** truncate to a count — the caller applies the result limit, so
   /// "dropped" can mean "rejected by the filter" rather than "cut off by max".
@@ -87,6 +102,7 @@ class SearchFilter {
     String query,
     List<Map<String, Object?>> raw, {
     Set<String>? seen,
+    bool checkRelevance = true,
   }) {
     final urls = seen ?? <String>{};
     final kept = <Map<String, Object?>>[];
@@ -94,7 +110,8 @@ class SearchFilter {
       final title = '${item['title'] ?? ''}'.trim();
       final url = '${item['url'] ?? ''}'.trim();
       final snippet = '${item['snippet'] ?? ''}'.trim();
-      if (isJunk(title, url) || !urls.add(url) || !isRelevant(query, title, snippet)) continue;
+      if (isJunk(title, url) || !urls.add(url)) continue;
+      if (checkRelevance && !isRelevant(query, title, snippet)) continue;
       kept.add({
         'title': title,
         'url': url,

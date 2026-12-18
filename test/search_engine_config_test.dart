@@ -3,8 +3,8 @@ import 'package:xchat/models/app_config.dart';
 import 'package:xchat/models/search_engine_config.dart';
 
 /// Regression tests for search-engine config migration: the settings page must
-/// keep offering the built-in Chinese engines (百度/搜狗), and persisted bing
-/// templates must be pinned to the Chinese market.
+/// keep offering the built-in Chinese engines (百度/搜狗), and retain the Chinese
+/// market for the legacy built-in Bing URL.
 void main() {
   group('AppConfig engine migration', () {
     test('missing built-in chinese engines are appended', () {
@@ -65,6 +65,17 @@ void main() {
       });
       expect(engine.urlTemplate,
           'https://cn.bing.com/search?q={query}&mkt=zh-CN&setlang=zh-hans&ensearch=0');
+    });
+
+    test('custom search URLs keep their own parameters and market', () {
+      for (final url in [
+        'https://www.bing.com/search?q={query}',
+        'https://cn.bing.com/search?q={query}&ensearch=1',
+        'https://cn.bing.com/search?q={query}&filters=abc',
+        'https://notbing.com/search?q={query}',
+      ]) {
+        expect(SearchEngineConfig.fromJson({'url_template': url}).urlTemplate, url);
+      }
     });
 
     test('non-bing templates are left untouched', () {

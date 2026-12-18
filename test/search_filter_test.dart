@@ -62,6 +62,38 @@ void main() {
     });
   });
 
+  group('Bing page verification', () {
+    const query = '2027年春节海边旅行推荐';
+
+    test('rejects empty, unrelated and year-only result pages', () {
+      expect(SearchFilter.matchesPage(query, []), isFalse);
+      expect(SearchFilter.matchesPage(query, [
+        {'title': 'Via for Android 常见问题'},
+        {'title': 'FLOWERS 游戏攻略'},
+      ]), isFalse);
+      expect(SearchFilter.matchesPage(query, [
+        {'title': '2027年日历', 'snippet': '2027年春节放假安排'},
+        {'title': '2027年春季开学时间'},
+      ]), isFalse);
+      expect(SearchFilter.matchesPage('2027年', [
+        {'title': '2027年日历'},
+      ]), isTrue);
+    });
+
+    test('preserves organic order, while removing duplicate and junk links', () {
+      final rows = <Map<String, Object?>>[
+        {'title': '三亚避寒指南', 'url': 'https://example.com/1'},
+        {'title': '春节去哪', 'url': 'https://example.com/2', 'snippet': '海边目的地'},
+        {'title': '重复', 'url': 'https://example.com/2'},
+        {'title': '相关搜索', 'url': 'https://cn.bing.com/search?q=other'},
+      ];
+      expect(SearchFilter.matchesPage(query, rows), isTrue);
+      final results = SearchFilter.usable(query, rows, checkRelevance: false);
+      expect(results.map((e) => e['title']), ['三亚避寒指南', '春节去哪']);
+      expect(SearchFilter.usable(query, rows).map((e) => e['title']), ['春节去哪']);
+    });
+  });
+
   group('SearchFilter.isJunk', () {
     test('empty title or url is junk', () {
       expect(SearchFilter.isJunk('', 'https://a.com'), isTrue);
