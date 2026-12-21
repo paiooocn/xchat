@@ -869,6 +869,7 @@ class AppState extends ChangeNotifier {
     bool? webSearchEnabled,
     bool? useMemoryProtocol,
     SessionKind? kind,
+    bool isolateTasks = false,
     List<TaskItem>? tasks,
   }) async {
     final session = createSessionDraft(
@@ -888,6 +889,7 @@ class AppState extends ChangeNotifier {
       webSearchEnabled: webSearchEnabled,
       useMemoryProtocol: useMemoryProtocol,
       kind: kind,
+      isolateTasks: isolateTasks,
       tasks: tasks,
     );
     await persistSession(session);
@@ -917,6 +919,7 @@ class AppState extends ChangeNotifier {
     bool? webSearchEnabled,
     bool? useMemoryProtocol,
     SessionKind? kind,
+    bool isolateTasks = false,
     List<TaskItem>? tasks,
   }) {
     final resolvedProvider = providerId ?? config.currentProviderId;
@@ -949,6 +952,7 @@ class AppState extends ChangeNotifier {
       thinkingReplyMode: thinkingReplyMode ?? ThinkingReplyMode.auto,
       mode: mode ?? AgentMode.auto,
       kind: kind ?? SessionKind.normal,
+      isolateTasks: kind == SessionKind.task && isolateTasks,
       tasks: <TaskItem>[...?tasks],
       webSearchEnabled: webSearchEnabled ?? true,
       tools: tools ?? List<String>.of(config.defaultTools),

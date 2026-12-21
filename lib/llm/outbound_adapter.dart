@@ -34,9 +34,15 @@ Future<List<llm.ChatMessage>> buildChatMessages(
   Session session, {
   required ProviderConfig provider,
   List<SessionMessage>? messages,
+  String? taskId,
   String? systemNote,
 }) async {
-  final source = messages ?? session.messages;
+  final history = messages ?? session.messages;
+  final source = session.isTaskSession && session.isolateTasks
+      ? history.where((m) =>
+          (m.role == MessageRole.system && m.taskId == null) ||
+          (taskId != null && m.taskId == taskId))
+      : history;
   // 任务式会话：user 消息的「任务标注」（`【任务：标题】`）落盘在
   // `message.premark`（`<user><premark>`），出站时**原样**插在正文前一行。
   //

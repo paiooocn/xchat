@@ -3135,7 +3135,7 @@ class SessionChatPanel extends StatefulWidget {
 
   /// 任务式会话中当前打开的任务项；为空表示普通会话视图（显示整会话消息）。
   ///
-  /// 它只影响**显示**：发给模型的历史始终是整个会话（任务项只是分组维度）。
+  /// 模型可见的历史范围由会话的 isolateTasks 设置决定。
   final String? taskId;
 
   /// 从任务对话返回任务列表。

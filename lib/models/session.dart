@@ -12,8 +12,7 @@ enum SessionKind {
   normal,
 
   /// A list of task items; each item is its own conversation view, and the
-  /// messages carry the owning task id. The model still sees the whole
-  /// session history (the kind only affects display).
+  /// messages carry the owning task id. History is shared by default.
   task;
 
   static SessionKind parse(String? value) => switch (value) {
@@ -48,6 +47,7 @@ class Session {
     this.model = '',
     this.mode = AgentMode.auto,
     this.kind = SessionKind.normal,
+    this.isolateTasks = false,
     List<TaskItem>? tasks,
     this.thinkingReplyMode = ThinkingReplyMode.auto,
     this.webSearchEnabled = true,
@@ -89,6 +89,7 @@ class Session {
 
   /// Normal conversation or task list (see [SessionKind]).
   SessionKind kind;
+  bool isolateTasks;
 
   /// Task items of a [SessionKind.task] session.
   List<TaskItem> tasks;
@@ -257,6 +258,7 @@ class Session {
       model: model,
       mode: mode,
       kind: kind,
+      isolateTasks: isolateTasks,
       tasks: [for (final task in tasks) TaskItem(
             id: task.id,
             title: task.title,
@@ -377,6 +379,7 @@ class Session {
         'model': model,
         'mode': mode.wire,
         'kind': kind.wire,
+        if (isolateTasks) 'isolate_tasks': true,
         if (tasks.isNotEmpty) 'tasks': tasks.map((t) => t.toJson()).toList(),
         'thinking_reply_mode': thinkingReplyMode.wire,
         'web_search_enabled': webSearchEnabled,
@@ -402,6 +405,7 @@ class Session {
       model: asString(json['model']) ?? '',
       mode: AgentMode.parse(asString(json['mode'])),
       kind: SessionKind.parse(asString(json['kind'])),
+      isolateTasks: asBool(json['isolate_tasks']),
       tasks: asList(json['tasks']).map(TaskItem.fromJson).toList(),
       thinkingReplyMode: ThinkingReplyMode.parse(asString(json['thinking_reply_mode'])),
       webSearchEnabled: asBool(json['web_search_enabled'], fallback: true),

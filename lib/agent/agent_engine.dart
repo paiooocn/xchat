@@ -50,8 +50,7 @@ class AgentEngine {
 
   /// Task item the turn belongs to (task-style session); every message this
   /// turn produces is tagged with it so the task view can show just its own
-  /// conversation. `null` for a normal session. It never filters what is sent
-  /// to the model — the whole session history is always sent.
+  /// conversation. `null` for a normal session. Also scopes isolated history.
   final String? taskId;
 
   /// 本轮 shell「未登记命令」的基础等级。由 `SessionController` 用
@@ -223,6 +222,7 @@ class AgentEngine {
             session,
             provider: providerConfig,
             systemNote: runtimeNote,
+            taskId: taskId,
           ),
           tools: registry.definitions,
           temperature: session.params.temperature,

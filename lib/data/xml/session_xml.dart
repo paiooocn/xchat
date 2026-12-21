@@ -36,6 +36,7 @@ class SessionXml {
       // Only written for task-style sessions: a normal session file stays
       // byte-identical to the old format.
       if (session.kind == SessionKind.task) 'kind': SessionKind.task.wire,
+      if (session.isolateTasks) 'isolate_tasks': 'true',
     });
 
     // --- meta ---------------------------------------------------------
@@ -241,6 +242,7 @@ class SessionXml {
       tools: _decodeTools(root),
       params: params,
       kind: SessionKind.parse(root.getAttribute('kind')),
+      isolateTasks: root.getAttribute('isolate_tasks') == 'true',
       tasks: _decodeTasks(root),
     );
 

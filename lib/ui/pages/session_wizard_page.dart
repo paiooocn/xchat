@@ -45,6 +45,7 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
 
   /// 会话模式：普通 / 任务式。任务项可以留空，进入会话后再加。
   SessionKind _kind = SessionKind.normal;
+  bool _isolateTasks = false;
 
   /// 任务式会话的任务项草稿（创建时写进会话）。
   final List<TaskItem> _draftTasks = <TaskItem>[];
@@ -181,6 +182,7 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
       extraMessages: extras.isEmpty ? null : extras,
       useMemoryProtocol: _useMemoryProtocol,
       kind: _kind,
+      isolateTasks: _kind == SessionKind.task && _isolateTasks,
       tasks: _kind == SessionKind.task ? List<TaskItem>.of(_draftTasks) : null,
     );
     // 标题留空时，会在第一轮对话结束后由会话模型自动命名。
@@ -308,8 +310,7 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
           _SectionLabel(
             label: '会话模式',
             hint: '任务式会话打开后先显示任务列表，点进某一项后才是对话；'
-                '任务项可以留空，进入会话后再新增或批量导入。'
-                '发给模型的历史仍是整个会话。',
+                '任务项可以留空，进入会话后再新增或批量导入。',
           ),
           Wrap(
             spacing: 8,
@@ -372,6 +373,15 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
           ),
           if (_kind == SessionKind.task) ...[
             const SizedBox(height: 16),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('每个任务使用独立会话'),
+              subtitle: Text(_isolateTasks
+                  ? '模型只看到当前任务的对话。系统提示和工作目录仍共用。'
+                  : '所有任务共享对话历史，模型可以参考其他任务的内容。'),
+              value: _isolateTasks,
+              onChanged: (value) => setState(() => _isolateTasks = value),
+            ),
             _TaskDraftSection(
               tasks: _draftTasks,
               titleController: _taskTitle,
@@ -613,7 +623,7 @@ class _TaskDraftSection extends StatelessWidget {
           ],
         ),
         Text(
-          '每个任务项进入后各自一段对话；发给模型的历史仍是整个会话。'
+          '每个任务项都有单独的对话视图。'
           '留空也能创建，进入会话后在任务列表里再新增。',
           style: theme.textTheme.bodySmall,
         ),

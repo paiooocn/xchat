@@ -117,7 +117,7 @@ class SessionMessage {
   /// messages of a normal session (and for the shared `system` message).
   ///
   /// Every message produced by one turn carries the same id — it is what the
-  /// task view filters on. It never affects what is sent to the model.
+  /// task view and isolated model requests filter on.
   String? taskId;
 
   /// 任务标注（`<user><premark>`）：任务式会话里这条 user 消息所属任务的

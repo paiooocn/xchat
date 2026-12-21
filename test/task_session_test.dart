@@ -47,6 +47,20 @@ Session _taskSession() => Session(
     );
 
 void main() {
+  test('独立会话保存后只发送公共系统提示和当前任务历史', () async {
+    final original = _taskSession()..isolateTasks = true;
+    final session = SessionXml.decode(SessionXml.encode(original),
+        filePath: '/tmp/sessions/ts1.xml');
+    final provider = ProviderConfig(id: 'p', baseUrl: 'https://example.com/v1');
+    Future<List<llm.ChatMessage>> request(String? id) =>
+        buildChatMessages(session, provider: provider, taskId: id);
+    expect(await request('t1'), hasLength(3));
+    expect(await request('t2'), hasLength(4));
+    expect(await request(null), hasLength(1));
+    expect(await request('t1'), hasLength(3));
+  });
+
+
   group('任务式会话 XML', () {
     test('任务项与 task_id 往返', () {
       final xml = SessionXml.encode(_taskSession());
