@@ -74,6 +74,11 @@ class SessionInfoDialog extends StatelessWidget {
                 ),
                 _Value(label: '已调用', value: _calledTools(session)),
                 const SizedBox(height: 14),
+                if (session.skills.isNotEmpty) ...[
+                  _Section(theme, '会话技能'),
+                  _Value(label: '已选择', value: session.skills.join('、')),
+                  const SizedBox(height: 14),
+                ],
                 _Section(theme, '系统提示词'),
                 _Prompt(value: prompt.isEmpty ? '（空）' : prompt),
                 const SizedBox(height: 14),

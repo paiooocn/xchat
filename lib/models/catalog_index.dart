@@ -29,9 +29,11 @@ class SessionIndexEntry {
     this.taskDoneCount = 0,
     this.thinkingReplyMode = ThinkingReplyMode.auto,
     this.webSearchEnabled = true,
+    List<String>? skills,
     List<String>? tools,
     SessionParams? params,
   })  : tags = tags ?? <String>[],
+        skills = skills ?? <String>[],
         tools = tools ?? <String>[],
         params = params ?? SessionParams();
 
@@ -61,6 +63,7 @@ class SessionIndexEntry {
 
   ThinkingReplyMode thinkingReplyMode;
   bool webSearchEnabled;
+  List<String> skills;
   List<String> tools;
   SessionParams params;
 
@@ -85,6 +88,7 @@ class SessionIndexEntry {
         taskDoneCount: session.tasks.where((t) => t.done).length,
         thinkingReplyMode: session.thinkingReplyMode,
         webSearchEnabled: session.webSearchEnabled,
+        skills: List<String>.of(session.skills),
         tools: List<String>.of(session.tools),
         params: session.params.copyWith(),
       );
@@ -110,6 +114,7 @@ class SessionIndexEntry {
       taskDoneCount: asInt(json['task_done_count']) ?? 0,
       thinkingReplyMode: ThinkingReplyMode.parse(asString(json['thinking_reply_mode'])),
       webSearchEnabled: asBool(json['web_search_enabled'], fallback: true),
+      skills: asStringList(json['skills']),
       tools: asStringList(json['tools']),
       params: SessionParams.fromJson(json['params']),
     );
@@ -134,6 +139,7 @@ class SessionIndexEntry {
         if (taskDoneCount > 0) 'task_done_count': taskDoneCount,
         'thinking_reply_mode': thinkingReplyMode.wire,
         'web_search_enabled': webSearchEnabled,
+        if (skills.isNotEmpty) 'skills': skills,
         if (tools.isNotEmpty) 'tools': tools,
         'params': params.toJson(),
       };
@@ -156,6 +162,7 @@ class SessionIndexEntry {
         kind: kind,
         thinkingReplyMode: thinkingReplyMode,
         webSearchEnabled: webSearchEnabled,
+        skills: List<String>.of(skills),
         tools: List<String>.of(tools),
         params: params.copyWith(),
       );

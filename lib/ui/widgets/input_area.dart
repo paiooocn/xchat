@@ -8,6 +8,8 @@ import '../../models/agent_mode.dart';
 import '../../models/app_config.dart';
 import '../../models/message_attachment.dart';
 import '../theme/app_theme.dart';
+import 'skill_suggestions.dart';
+
 /// Intent: send the current text.
 class _SendIntent extends Intent {
   const _SendIntent();
@@ -49,6 +51,9 @@ class InputArea extends StatefulWidget {
     this.header,
     this.trailing,
     this.afterMode,
+    this.skillsRoot,
+    this.enabledSkills,
+    this.onSkillPicked,
     this.onTextChanged,
     this.compact = false,
   });
@@ -62,6 +67,9 @@ class InputArea extends StatefulWidget {
   final Future<bool> Function(String text, List<MessageAttachment> attachments) onSend;
   final VoidCallback onStop;
   final bool running;
+  final String? skillsRoot;
+  final List<String>? enabledSkills;
+  final ValueChanged<String>? onSkillPicked;
   final AgentMode mode;
   final ValueChanged<AgentMode>? onModeChanged;
 
@@ -281,6 +289,14 @@ class InputAreaState extends State<InputArea> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (widget.skillsRoot != null && widget.enabledSkills?.isEmpty != true)
+            SkillSuggestions(
+              controller: _controller,
+              focus: _focus,
+              root: widget.skillsRoot!,
+              enabled: widget.enabledSkills,
+              onPick: widget.onSkillPicked,
+            ),
           if (widget.header != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),

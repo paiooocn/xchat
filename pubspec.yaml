@@ -1,7 +1,7 @@
 name: xchat
 description: "XChat - cross-platform LLM agent GUI (ReAct + XML sessions)."
 publish_to: 'none'
-version: 0.10.18+1
+version: 0.11.0+1
 license: MIT
 
 environment:
@@ -12,6 +12,9 @@ dependencies:
     sdk: flutter
 
   cupertino_icons: ^1.0.8
+
+  # SKILL.md front matter
+  yaml: ^3.1.4
 
   # State management
   provider: ^6.1.2
@@ -25,7 +28,7 @@ dependencies:
 
   # ZIP reading for the office-document text extraction (docx/xlsx/pptx are
   # zip containers); see lib/data/office_text.dart.
-  archive: ^4.1.0
+  archive: ^4.6.0
 
   # Paths / storage
   path_provider: ^2.1.5

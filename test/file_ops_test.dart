@@ -171,6 +171,20 @@ void main() {
       expect(result, isNot(contains('dist/e.txt')));
     });
 
+    test('文件通配支持取反，目录专用规则不排除同名文件', () async {
+      write('.gitignore', '*.log\n!keep.log\ncache/\n');
+      write('sub/debug.log', 'target');
+      write('sub/keep.log', 'target');
+      write('sub/cache', 'target');
+      write('cache/data.txt', 'target');
+      final tool = buildGrepFileTool(PathGuard(sandbox.path));
+      final result = '${await tool.call({'pattern': 'target'})}';
+      expect(result, contains('sub/keep.log:1:'));
+      expect(result, contains('sub/cache:1:'));
+      expect(result, isNot(contains('debug.log')));
+      expect(result, isNot(contains('data.txt')));
+    });
+
     test('子目录的 .gitignore 同样生效且支持取反', () async {
       write('sub/.gitignore', 'out/\n!out/keep/\n');
       write('sub/out/a.txt', 'target');

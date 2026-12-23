@@ -24,6 +24,8 @@ import '../models/shell_policy.dart';
 import '../models/token_usage.dart';
 import 'agent_events.dart';
 import 'mcp/extension_hub.dart';
+import '../skills/skill_store.dart';
+import '../skills/skill_runtime.dart';
 import 'tools/builtin_tools.dart';
 import 'tools/file_ops.dart';
 import 'tools/image_attach.dart';
@@ -203,6 +205,21 @@ class AgentEngine {
         await _persist();
       }
 
+      final store = SkillStore(repository.paths.skillsDir);
+      final catalog = session.toolCallsLimit != 0 && session.skills.isNotEmpty &&
+              providerConfig.specFor(session.model)?.toolCall != false
+          ? await store.scan(session.skills)
+          : SkillCatalog();
+      final activeSkills = catalog.entries.keys.toSet();
+      if (activeSkills.isNotEmpty) {
+        registry.register(skillTool(store, activeSkills));
+        registry.resultCharacterLimits['load_skill'] = 1024 * 1024 + 128;
+      }
+      final systemNote = [
+        ?runtimeNote,
+        if (activeSkills.isNotEmpty) skillNote(catalog.entries.values),
+      ].join('\n\n');
+
       var budgetRound = 0;
       var round = 0;
       var stopReason = 'stop';
@@ -221,7 +238,8 @@ class AgentEngine {
           messages: await buildChatMessages(
             session,
             provider: providerConfig,
-            systemNote: runtimeNote,
+            systemNote: systemNote,
+            activeSkills: activeSkills,
             taskId: taskId,
           ),
           tools: registry.definitions,

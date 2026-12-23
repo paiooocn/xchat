@@ -52,6 +52,13 @@ class TemplateXml {
       out.leafText('tool', tool);
     }
     out.close('tools');
+    if (template.skills.isNotEmpty) {
+      out.open('skills');
+      for (final id in template.skills) {
+        out.leafText('skill', id);
+      }
+      out.close('skills');
+    }
     out.close('template');
     return out.build();
   }
@@ -92,6 +99,8 @@ class TemplateXml {
           .map((t) => t.trim())
           .where((t) => t.isNotEmpty)
           .toList(),
+      skills: root.getElement('skills')?.findElements('skill')
+          .map((e) => e.innerText.trim()).where((s) => s.isNotEmpty).toSet().toList(),
       tools: toolsElement == null
           ? <String>[]
           : toolsElement

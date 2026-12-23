@@ -131,6 +131,7 @@ class AppPaths {
     }
   }
 
+  String get skillsDir => p.join(root, 'skills');
   String get sessionsDir => p.join(root, 'sessions');
   String get templatesDir => p.join(root, 'templates');
   String get logsDir => p.join(root, 'logs');

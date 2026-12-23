@@ -36,6 +36,7 @@ Future<List<llm.ChatMessage>> buildChatMessages(
   List<SessionMessage>? messages,
   String? taskId,
   String? systemNote,
+  Set<String>? activeSkills,
 }) async {
   final history = messages ?? session.messages;
   final source = session.isTaskSession && session.isolateTasks
@@ -90,6 +91,8 @@ Future<List<llm.ChatMessage>> buildChatMessages(
     out.add(llm.ChatMessage.userParts(parts));
   }
 
+  final enabled = activeSkills ?? session.skills.toSet();
+  final hiddenCalls = <String>{};
   var appliedSystemNote = false;
   for (final message in source) {
     switch (message.role) {
@@ -124,13 +127,23 @@ Future<List<llm.ChatMessage>> buildChatMessages(
       case MessageRole.tool:
         out.add(llm.ChatMessage.tool(
           toolCallId: message.toolCallId ?? '',
-          content: message.content ?? '',
+          content: hiddenCalls.remove(message.toolCallId)
+              ? '[该技能当前不可用，其操作指南不再适用。]'
+              : message.content ?? '',
           name: message.toolName,
           isError: message.isError,
         ));
         if (message.hasAttachments) pendingToolImages.add(message);
       case MessageRole.assistant:
         await flushToolImages();
+        for (final call in message.toolCalls.where((c) => c.name == 'load_skill')) {
+          try {
+            final args = jsonDecode(call.arguments);
+            if (args is! Map || !enabled.contains(args['name'])) hiddenCalls.add(call.id);
+          } on FormatException {
+            hiddenCalls.add(call.id);
+          }
+        }
         final calls = message.toolCalls
             .map((call) => llm.ToolCall(
                   id: call.id,

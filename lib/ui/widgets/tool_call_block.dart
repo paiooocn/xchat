@@ -69,7 +69,7 @@ class _ToolCallEntry extends StatelessWidget {
       childrenPadding: const EdgeInsets.only(bottom: 8),
       dense: true,
       leading: Icon(Icons.build_outlined, size: 18, color: theme.colorScheme.primary),
-      title: Text(call.name, style: theme.textTheme.labelLarge),
+      title: Text(call.name == 'load_skill' ? '加载技能' : call.name, style: theme.textTheme.labelLarge),
       children: [
         Align(
           alignment: Alignment.centerLeft,
@@ -105,11 +105,13 @@ class ToolResultBlock extends StatefulWidget {
     super.key,
     required this.content,
     required this.isError,
+    this.skill = false,
     this.initiallyExpanded = false,
   });
 
   final String content;
   final bool isError;
+  final bool skill;
   final bool initiallyExpanded;
 
   @override
@@ -123,6 +125,9 @@ class _ToolResultBlockState extends State<ToolResultBlock> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isError = widget.isError;
+    final skillName = widget.skill
+        ? RegExp(r'^<skill name="([^"]+)"').firstMatch(widget.content)?.group(1) ?? 'load_skill'
+        : '';
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
@@ -146,8 +151,15 @@ class _ToolResultBlockState extends State<ToolResultBlock> {
                     color: isError ? theme.colorScheme.error : theme.colorScheme.primary,
                   ),
                   const SizedBox(width: 6),
-                  Text('工具结果', style: theme.textTheme.labelMedium),
-                  const Spacer(),
+                  Expanded(
+                    child: Text(
+                      widget.skill
+                          ? (isError ? '技能加载失败' : '已加载技能 · $skillName')
+                          : '工具结果',
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium,
+                    ),
+                  ),
                   Icon(_expanded ? Icons.expand_less : Icons.expand_more, size: 18),
                 ],
               ),

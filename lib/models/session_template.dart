@@ -16,6 +16,7 @@ class SessionTemplate {
     this.toolCallsLimit = 0,
     this.systemPrompt = '',
     SessionParams? params,
+    List<String>? skills,
     List<String>? tools,
     List<String>? tags,
     this.quickEnabled = false,
@@ -23,6 +24,7 @@ class SessionTemplate {
     this.manualPrompt = '',
     List<String>? expertiseIds,
   })  : params = params ?? SessionParams(),
+        skills = skills ?? <String>[],
         tools = tools ?? <String>[],
         tags = tags ?? <String>[],
         expertiseIds = expertiseIds ?? <String>[];
@@ -38,6 +40,7 @@ class SessionTemplate {
   /// 生效的系统提示词正文（保存时已按 [promptMode] 解析好）。
   String systemPrompt;
   SessionParams params;
+  List<String> skills;
   List<String> tools;
   List<String> tags;
 
@@ -64,6 +67,7 @@ class SessionTemplate {
         toolCallsLimit: toolCallsLimit,
         systemPrompt: systemPrompt,
         params: params.copyWith(),
+        skills: List<String>.of(skills),
         tools: List<String>.of(tools),
         tags: List<String>.of(tags),
         quickEnabled: quickEnabled,
@@ -82,6 +86,7 @@ class SessionTemplate {
         'tool_calls_limit': toolCallsLimit,
         'system_prompt': systemPrompt,
         'params': params.toJson(),
+        if (skills.isNotEmpty) 'skills': skills,
         if (tools.isNotEmpty) 'tools': tools,
         if (tags.isNotEmpty) 'tags': tags,
         if (quickEnabled) 'quick_enabled': true,
@@ -102,6 +107,7 @@ class SessionTemplate {
       toolCallsLimit: asInt(json['tool_calls_limit']) ?? 0,
       systemPrompt: asString(json['system_prompt']) ?? '',
       params: SessionParams.fromJson(json['params']),
+      skills: asStringList(json['skills']),
       tools: asStringList(json['tools']),
       tags: asStringList(json['tags']),
       quickEnabled: json['quick_enabled'] == true,

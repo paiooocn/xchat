@@ -34,6 +34,7 @@ import '../widgets/confirm_dialog.dart';
 import '../widgets/file_drop_zone.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/input_area.dart';
+import '../widgets/skill_suggestions.dart';
 import '../widgets/shell_escalation_dialog.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/model_picker.dart';
@@ -66,6 +67,7 @@ import 'settings_page.dart';
 import 'templates_page.dart';
 import 'tools_page.dart';
 import 'xml_editor_page.dart';
+import 'skills_page.dart';
 
 /// 侧栏顶行按钮的统一尺寸：28×28、图标 17、零内边距。
 ///
@@ -172,6 +174,7 @@ enum _WorkspaceTab { session, note }
 class _QuickStartConfig {
   const _QuickStartConfig({
     required this.expertiseIds,
+    required this.skills,
     required this.providerId,
     required this.model,
     required this.thinking,
@@ -179,6 +182,7 @@ class _QuickStartConfig {
   });
 
   final Set<String> expertiseIds;
+  final List<String> skills;
   final String providerId;
   final String model;
 
@@ -988,6 +992,10 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             PopupMenuItem(
+              value: 'skills',
+              child: _MoreMenuItem(icon: Icons.auto_awesome_outlined, label: '技能管理'),
+            ),
+            PopupMenuItem(
               value: 'extensions',
               child: _MoreMenuItem(
                 icon: Icons.extension_outlined,
@@ -1087,6 +1095,8 @@ class _HomePageState extends State<HomePage> {
         Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const ToolsPage()),
         );
+      case 'skills':
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SkillsPage()));
       case 'extensions':
         Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const ExtensionsPage()),
@@ -1279,6 +1289,7 @@ class _HomePageState extends State<HomePage> {
       // 首页用专长开启的会话搭配的工具（设置页可调，默认 kDefaultExpertiseTools）。
       // 只取内置工具：扩展应用工具只能在会话页（「扩展应用」/「更多操作 →
       // 扩展应用工具」）里选。
+      skills: config.skills,
       tools: state.config.expertiseTools
           .where(BuiltinTools.descriptions.containsKey)
           .toList(),
@@ -1393,8 +1404,11 @@ class _WelcomeViewState extends State<_WelcomeView> {
     _model = config.currentModel;
   }
 
-  /// 当前生效的快捷配置。
-  _QuickStartConfig get _config => _QuickStartConfig(
+  /// 只有从补全中明确选择、发送时仍在正文中的技能才会随新会话启用。
+  final _pickedSkills = <String>{};
+
+  _QuickStartConfig _config(String text) => _QuickStartConfig(
+        skills: _pickedSkills.intersection(mentionedSkills(text)).toList(),
         expertiseIds: Set<String>.of(_expertiseIds),
         providerId: _providerId,
         model: _model,
@@ -1426,7 +1440,7 @@ class _WelcomeViewState extends State<_WelcomeView> {
           .onSend(
             text,
             attachments,
-            config: _config,
+            config: _config(text),
             mode: _mode,
             projectPath: _projectPath,
           )
@@ -1566,6 +1580,15 @@ class _WelcomeViewState extends State<_WelcomeView> {
               const SizedBox(height: 26),
               InputArea(
                 key: const Key('welcome-input'),
+                skillsRoot: state.config.defaultToolCallsLimit != 0 &&
+                        state.config.providerById(_providerId)?.specFor(_model)?.toolCall != false
+                    ? state.paths.skillsDir : null,
+                onSkillPicked: _pickedSkills.add,
+                onTextChanged: (text) {
+                  if (_pickedSkills.isNotEmpty) {
+                    _pickedSkills.retainAll(mentionedSkills(text));
+                  }
+                },
                 onSend: (text, attachments) => _send(text, attachments),
                 onStop: () {},
                 running: _busy,
@@ -2800,6 +2823,7 @@ class _SessionMenu extends StatelessWidget {
         PopupMenuItem(value: 'clone_full', child: Text('克隆（完整会话）')),
         PopupMenuItem(value: 'edit_xml', child: Text('用编辑工具打开')),
         PopupMenuItem(value: 'files', child: Text('产出文件')),
+        PopupMenuItem(value: 'skills', child: Text('会话技能')),
         PopupMenuItem(value: 'extensions', child: Text('扩展应用工具')),
         PopupMenuItem(value: 'open_dir', child: Text('打开工作目录')),
         PopupMenuItem(value: 'archive', child: Text('归档')),
@@ -2849,6 +2873,8 @@ class _SessionMenu extends StatelessWidget {
         // initState 消费（不新增路由，P1）。
         state.controllerFor(session.id).requestFilesView();
         onShowFiles?.call();
+      case 'skills':
+        await configureSkills(context, state, session.id);
       case 'extensions':
         // 会话级裁剪：勾选即写进 session.tools（`<tools>` 仍是唯一依据）。
         await showExtensionToolsDialog(context, state, session);
@@ -3660,6 +3686,10 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: InputArea(
               key: _inputKey,
+              skillsRoot: session.toolCallsLimit != 0 &&
+                      controller.activeProvider.specFor(session.model)?.toolCall != false
+                  ? context.read<AppState>().paths.skillsDir : null,
+              enabledSkills: session.skills,
               running: controller.isRunning,
               // 任务勾了「完成」→ 锁定发送；取消勾选立即恢复。
               sendLocked: taskDone,

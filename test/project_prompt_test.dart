@@ -9,14 +9,14 @@ void main() {
     test('joins 会话提示词 / 项目提示词 / 新增提示词 with a --- separator', () {
       expect(
         composePromptSections(<String>['会话', '项目', '新增']),
-        '会话\n---\n项目\n---\n新增',
+        '会话\n\n---\n\n项目\n\n---\n\n新增',
       );
     });
 
     test('drops empty sections instead of leaving stray separators', () {
       expect(
         composePromptSections(<String>['会话', '', '新增']),
-        '会话\n---\n新增',
+        '会话\n\n---\n\n新增',
       );
       expect(
         composePromptSections(<String>['', '项目', '']),
@@ -28,7 +28,7 @@ void main() {
     test('trims each section', () {
       expect(
         composePromptSections(<String>['  会话  ', '\n项目\n', ' 新增 ']),
-        '会话\n---\n项目\n---\n新增',
+        '会话\n\n---\n\n项目\n\n---\n\n新增',
       );
     });
   });

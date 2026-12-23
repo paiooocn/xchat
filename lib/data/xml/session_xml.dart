@@ -85,6 +85,13 @@ class SessionXml {
       out.leafText('tool', tool);
     }
     out.close('tools');
+    if (session.skills.isNotEmpty) {
+      out.open('skills');
+      for (final id in session.skills) {
+        out.leafText('skill', id);
+      }
+      out.close('skills');
+    }
 
     // --- messages ------------------------------------------------------
     for (final message in session.messages) {
@@ -239,6 +246,8 @@ class SessionXml {
       mode: AgentMode.parse(readText(root, 'mode')),
       thinkingReplyMode: ThinkingReplyMode.parse(readText(root, 'thinking_reply_mode')),
       webSearchEnabled: (readText(root, 'web_search_enabled') ?? 'true') != 'false',
+      skills: root.getElement('skills')?.findElements('skill')
+          .map((e) => e.innerText.trim()).where((s) => s.isNotEmpty).toSet().toList(),
       tools: _decodeTools(root),
       params: params,
       kind: SessionKind.parse(root.getAttribute('kind')),

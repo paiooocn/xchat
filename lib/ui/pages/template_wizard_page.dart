@@ -14,6 +14,7 @@ import '../../models/session_params.dart';
 import '../../models/session_template.dart';
 import '../../state/app_state.dart';
 import '../widgets/system_prompt_config.dart';
+import 'skills_page.dart';
 
 /// Guided ("wizard") creation of a session template:
 /// 1. scenario/requirement → one-click LLM system prompt (preset categories),
@@ -36,6 +37,7 @@ class _TemplateWizardPageState extends State<TemplateWizardPage> {
   final _model = TextEditingController();
   final _limit = TextEditingController();
   final _maxTokens = TextEditingController();
+  List<String> _skills = [];
   final Set<String> _tools = <String>{};
 
   /// 系统提示词配置方式（文本输入 / AI专长），与已选专长。
@@ -242,6 +244,7 @@ class _TemplateWizardPageState extends State<TemplateWizardPage> {
         reasoningEffort: _effort.isEmpty ? null : _effort,
         maxTokens: _maxTokensValue,
       ),
+      skills: _skills,
       tools: _tools.toList(),
     );
     await state.saveTemplate(template);
@@ -527,6 +530,12 @@ class _TemplateWizardPageState extends State<TemplateWizardPage> {
           decoration: const InputDecoration(labelText: '工具调用上限（0=不允许调用工具）'),
         ),
         const SizedBox(height: 12),
+        SkillPickerTile(
+          selected: _skills,
+          limit: () => state.providerById(_providerId).specFor(_model.text.trim())?.toolCall == false
+                ? 0 : int.tryParse(_limit.text.trim()) ?? 0,
+          onChanged: (ids) => setState(() => _skills = ids),
+        ),
         const Text('默认工具：'),
         Wrap(
           spacing: 8,

@@ -12,6 +12,7 @@ import '../../models/session_template.dart';
 import '../../models/task_item.dart';
 import '../../state/app_state.dart';
 import '../widgets/task_session_view.dart';
+import 'skills_page.dart';
 
 /// Creates a session from a single configuration page, optionally seeded from
 /// a template. Model/params and tools/budget are inherited from the template
@@ -68,6 +69,7 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
   late String _providerId;
   String _model = '';
   int _limit = 0;
+  List<String> _skills = [];
   List<String> _tools = <String>[];
   ThinkingSwitch _thinking = ThinkingSwitch.auto;
   ThinkingReplyMode _replyMode = ThinkingReplyMode.auto;
@@ -120,6 +122,7 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
         : (provider.models.isNotEmpty ? provider.models.first : '');
     _modelInput.text = _model;
     _limit = state.config.defaultToolCallsLimit;
+    _skills = [];
     _tools = List<String>.of(state.config.defaultTools);
     _thinking = state.config.defaultParams.thinking;
     _replyMode = ThinkingReplyMode.auto;
@@ -140,6 +143,7 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
               : '');
       _modelInput.text = _model;
       _limit = template.toolCallsLimit;
+      _skills = List.of(template.skills);
       _tools = List<String>.of(template.tools);
       _thinking = template.params.thinking;
       _replyMode = template.thinkingReplyMode;
@@ -172,6 +176,7 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
       providerId: _providerId,
       model: _model,
       systemPrompt: _composeSystemPrompt(),
+      skills: _skills,
       tools: _tools,
       toolCallsLimit: _limit,
       thinkingReplyMode: _replyMode,
@@ -559,6 +564,12 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
             ],
           ),
           const SizedBox(height: 20),
+          SkillPickerTile(
+            selected: _skills,
+            limit: () => state.providerById(_providerId).specFor(_model)?.toolCall == false
+                ? 0 : _limit,
+            onChanged: (ids) => setState(() => _skills = ids),
+          ),
           FilledButton(onPressed: _finish, child: const Text('创建')),
           const SizedBox(height: 8),
           OutlinedButton(

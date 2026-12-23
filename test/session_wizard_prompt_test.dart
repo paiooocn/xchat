@@ -15,7 +15,7 @@ import 'package:xchat/ui/pages/session_wizard_page.dart';
 import 'helpers/test_theme.dart';
 
 /// 新建会话页的提示词三段式：会话提示词 / 项目提示词 / 新增提示词，
-/// 段间用 `\n---\n` 分隔；项目提示词由开关控制。
+/// 段间用 `\n\n---\n\n` 分隔；项目提示词由开关控制。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -94,7 +94,7 @@ void main() {
     final prompt = state.sessions.first.systemPrompt;
     expect(prompt.contains('会话段'), isTrue);
     expect(prompt.contains('新增段'), isTrue);
-    expect(prompt.contains('\n---\n'), isTrue);
+    expect(prompt.contains('\n\n---\n\n'), isTrue);
     // 工作空间根目录行仍写在最上面。
     expect(prompt.startsWith('工作空间根目录:'), isTrue);
   });

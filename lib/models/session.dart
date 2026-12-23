@@ -51,12 +51,14 @@ class Session {
     List<TaskItem>? tasks,
     this.thinkingReplyMode = ThinkingReplyMode.auto,
     this.webSearchEnabled = true,
+    List<String>? skills,
     List<String>? tools,
     SessionParams? params,
     List<SessionMessage>? messages,
     this.cumulativeUsage = TokenUsage.empty,
     this.contextTokens,
   })  : tags = tags ?? <String>[],
+        skills = skills ?? <String>[],
         tools = tools ?? <String>[],
         params = params ?? SessionParams(),
         tasks = tasks ?? <TaskItem>[],
@@ -97,6 +99,7 @@ class Session {
 
   /// Whether `web_search` is passed in the request (manual per-send switch).
   bool webSearchEnabled;
+  List<String> skills;
   List<String> tools;
   SessionParams params;
   List<SessionMessage> messages;
@@ -267,6 +270,7 @@ class Session {
           )],
       thinkingReplyMode: thinkingReplyMode,
       webSearchEnabled: webSearchEnabled,
+      skills: List<String>.of(skills),
       tools: List<String>.of(tools),
       params: params.copyWith(),
       // Copy into a growable list: the clone must stay mutable (e.g.
@@ -383,6 +387,7 @@ class Session {
         if (tasks.isNotEmpty) 'tasks': tasks.map((t) => t.toJson()).toList(),
         'thinking_reply_mode': thinkingReplyMode.wire,
         'web_search_enabled': webSearchEnabled,
+        if (skills.isNotEmpty) 'skills': skills,
         if (tools.isNotEmpty) 'tools': tools,
         'params': params.toJson(),
         'messages': messages.map((m) => m.toJson()).toList(),
@@ -409,6 +414,7 @@ class Session {
       tasks: asList(json['tasks']).map(TaskItem.fromJson).toList(),
       thinkingReplyMode: ThinkingReplyMode.parse(asString(json['thinking_reply_mode'])),
       webSearchEnabled: asBool(json['web_search_enabled'], fallback: true),
+      skills: asStringList(json['skills']),
       tools: asStringList(json['tools']),
       params: SessionParams.fromJson(json['params']),
       messages: asList(json['messages']).map(SessionMessage.fromJson).toList(),

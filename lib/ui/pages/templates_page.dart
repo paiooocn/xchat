@@ -12,6 +12,7 @@ import '../../state/app_state.dart';
 import '../widgets/confirm_dialog.dart';
 import '../widgets/system_prompt_config.dart';
 import 'template_wizard_page.dart';
+import 'skills_page.dart';
 
 /// Lists, edits and creates session templates.
 class TemplatesPage extends StatelessWidget {
@@ -195,6 +196,7 @@ class _TemplateEditorPageState extends State<_TemplateEditorPage> {
   final _model = TextEditingController();
   final _limit = TextEditingController();
   final _maxTokens = TextEditingController();
+  List<String> _skills = [];
   final Set<String> _tools = <String>{};
 
   /// 系统提示词配置方式（文本输入 / AI专长），与已选专长。
@@ -224,6 +226,7 @@ class _TemplateEditorPageState extends State<_TemplateEditorPage> {
     _model.text = template.model;
     _limit.text = template.toolCallsLimit.toString();
     _maxTokens.text = template.params.maxTokens?.toString() ?? '';
+    _skills = List.of(template.skills);
     _tools.addAll(template.tools);
     _providerId = template.provider.isNotEmpty ? template.provider : state.config.currentProviderId;
     _thinking = template.params.thinking;
@@ -302,6 +305,7 @@ class _TemplateEditorPageState extends State<_TemplateEditorPage> {
         ..thinking = _thinking
         ..reasoningEffort = _effort.isEmpty ? null : _effort
         ..maxTokens = _parseMaxTokens())
+      ..skills = _skills
       ..tools = _tools.toList();
     await state.saveTemplate(template);
     if (mounted) Navigator.of(context).pop();
@@ -411,6 +415,12 @@ class _TemplateEditorPageState extends State<_TemplateEditorPage> {
             onChanged: (value) => setState(() => _replyMode = value ?? ThinkingReplyMode.auto),
           ),
           const SizedBox(height: 12),
+          SkillPickerTile(
+            selected: _skills,
+            limit: () => state.providerById(_providerId).specFor(_model.text.trim())?.toolCall == false
+                ? 0 : int.tryParse(_limit.text.trim()) ?? 0,
+            onChanged: (ids) => setState(() => _skills = ids),
+          ),
           const Text('默认工具：'),
           Wrap(
             spacing: 8,

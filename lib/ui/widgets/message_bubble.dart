@@ -68,6 +68,7 @@ class MessageBubble extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 ToolResultBlock(
+                  skill: message.toolName == 'load_skill',
                   content: message.content ?? '',
                   isError: message.isError,
                 ),
