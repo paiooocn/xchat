@@ -193,6 +193,8 @@ class _SkillsPageState extends State<SkillsPage> {
             context,
             MaterialPageRoute(builder: (_) => const SkillsPage()),
           );
+        case 'view':
+        case 'copy':
         case 'new':
         case 'edit':
           final source = id == null
@@ -202,7 +204,14 @@ class _SkillsPageState extends State<SkillsPage> {
           await Navigator.push<void>(
             context,
             MaterialPageRoute(
-              builder: (_) => _Editor(store: store, id: id, source: source),
+              builder: (_) => _Editor(
+                store: store,
+                id: action == 'copy' ? null : id,
+                readOnly: action == 'view',
+                source: action == 'copy'
+                    ? source.replaceFirst('name: $id', 'name: my-$id')
+                    : source,
+              ),
             ),
           );
         case 'zip':
@@ -249,7 +258,7 @@ class _SkillsPageState extends State<SkillsPage> {
           if (!await _confirm(
             context,
             '删除 $id？',
-            '将永久删除整个技能目录及其资源。$count 个会话和 $templates 个模板引用了它，删除后会显示缺失。已有对话的缓存可能无法复用。',
+            '将永久删除整个技能目录及其资源。$count 个会话和 $templates 个模板引用了它，删除后${SkillStore.builtIns.contains(id) ? '将使用同名内置技能' : '会显示缺失'}。已有对话的缓存可能无法复用。',
             '删除',
           )) {
             return;
@@ -266,11 +275,13 @@ class _SkillsPageState extends State<SkillsPage> {
     final meta = data.entries[id];
     final description =
         meta?.description ?? data.errors[id] ?? '技能缺失，请重新导入或取消选择';
+    final builtin = meta?.source == SkillSource.builtIn;
+    final title = Text(builtin ? '$id · 内置' : id);
     final checked = selected.contains(id);
     if (picking) {
       return CheckboxListTile(
         value: checked,
-        title: Text(id),
+        title: title,
         subtitle: Text(description),
         onChanged: !checked && (meta == null || widget.limit == 0)
             ? null
@@ -287,17 +298,23 @@ class _SkillsPageState extends State<SkillsPage> {
       leading: Icon(
         meta == null ? Icons.warning_amber : Icons.auto_awesome_outlined,
       ),
-      title: Text(id),
+      title: title,
       subtitle: Text(description, maxLines: 3, overflow: TextOverflow.ellipsis),
-      onTap: () => _action('edit', id),
+      onTap: () => _action(builtin ? 'view' : 'edit', id),
       trailing: PopupMenuButton<String>(
         onSelected: (value) => _action(value, id),
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'edit', child: Text('查看 / 编辑')),
-          PopupMenuItem(value: 'export', child: Text('导出 ZIP')),
-          PopupMenuItem(value: 'open', child: Text('打开目录')),
-          PopupMenuItem(value: 'delete', child: Text('删除')),
-        ],
+        itemBuilder: (_) => builtin
+            ? const [
+                PopupMenuItem(value: 'view', child: Text('查看源码')),
+                PopupMenuItem(value: 'copy', child: Text('复制为新技能')),
+                PopupMenuItem(value: 'export', child: Text('导出 ZIP')),
+              ]
+            : const [
+                PopupMenuItem(value: 'edit', child: Text('查看 / 编辑')),
+                PopupMenuItem(value: 'export', child: Text('导出 ZIP')),
+                PopupMenuItem(value: 'open', child: Text('打开目录')),
+                PopupMenuItem(value: 'delete', child: Text('删除')),
+              ],
       ),
     );
   }
@@ -429,7 +446,13 @@ class _SkillsPageState extends State<SkillsPage> {
 }
 
 class _Editor extends StatefulWidget {
-  const _Editor({required this.store, required this.id, required this.source});
+  const _Editor({
+    required this.store,
+    required this.id,
+    required this.source,
+    this.readOnly = false,
+  });
+  final bool readOnly;
   final SkillStore store;
   final String? id;
   final String source;
@@ -475,13 +498,15 @@ class _EditorState extends State<_Editor> {
     appBar: AppBar(
       title: Text(widget.id ?? '新建技能'),
       actions: [
-        TextButton(onPressed: saving ? null : _save, child: const Text('保存')),
+        if (!widget.readOnly)
+          TextButton(onPressed: saving ? null : _save, child: const Text('保存')),
       ],
     ),
     body: SafeArea(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: TextField(
+          readOnly: widget.readOnly,
           controller: controller,
           expands: true,
           minLines: null,

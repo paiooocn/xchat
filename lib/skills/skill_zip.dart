@@ -38,7 +38,11 @@ String _safePath(String path) {
 
 extension SkillZip on SkillStore {
   Future<Uint8List> exportZip(String id) async {
-    await read(id);
+    if ((await read(id)).metadata.source == SkillSource.builtIn) {
+      final archive = Archive()
+        ..add(ArchiveFile.string('$id/SKILL.md', await text(id)));
+      return ZipEncoder().encodeBytes(archive);
+    }
     final dir = (await folder(id)).path;
     return Isolate.run(() => _pack(dir, id));
   }

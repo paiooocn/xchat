@@ -1,17 +1,23 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 enum SkillSource { user, builtIn, project }
 
 class SkillMetadata {
-  const SkillMetadata(this.name, this.description, this.fields);
+  const SkillMetadata(
+    this.name,
+    this.description,
+    this.fields, {
+    this.source = SkillSource.user,
+  });
   final String name;
   final String description;
   final YamlMap fields;
-  SkillSource get source => SkillSource.user;
+  final SkillSource source;
 }
 
 class SkillDefinition {
@@ -19,7 +25,10 @@ class SkillDefinition {
   final SkillMetadata metadata;
   final String body;
 
-  static SkillDefinition parse(String text) {
+  static SkillDefinition parse(
+    String text, {
+    SkillSource source = SkillSource.user,
+  }) {
     final lines = const LineSplitter().convert(
       text.replaceFirst(RegExp(r'^\uFEFF'), ''),
     );
@@ -42,7 +51,7 @@ class SkillDefinition {
     final body = lines.skip(end + 1).join('\n').trim();
     if (body.isEmpty) throw const FormatException('技能正文不能为空');
     return SkillDefinition(
-      SkillMetadata(name, description.trim(), fields),
+      SkillMetadata(name, description.trim(), fields, source: source),
       body,
     );
   }
@@ -58,6 +67,26 @@ class SkillCatalog {
 class SkillStore {
   SkillStore(this.root);
   final String root;
+  static const builtIns = {
+    'deep-research',
+    'skill-creator',
+    'handoff',
+    'task-planner',
+    'html-visualization',
+  };
+
+  // Existing user entries, even malformed ones, retain their session references.
+  Future<bool> _isBuiltIn(String id) async =>
+      builtIns.contains(id) &&
+      await FileSystemEntity.type(
+            (await folder(id)).path,
+            followLinks: false,
+          ) ==
+          FileSystemEntityType.notFound;
+
+  Future<String> _asset(String id) =>
+      rootBundle.loadString('assets/skills/$id.md');
+
   static bool validName(String id) =>
       RegExp(r'^[a-z0-9][a-z0-9-]{0,63}$').hasMatch(id) &&
       !id.endsWith('-') &&
@@ -77,6 +106,14 @@ class SkillStore {
   }
 
   Future<String> text(String id, [String path = 'SKILL.md']) async {
+    if (await _isBuiltIn(id)) {
+      if (path != 'SKILL.md') throw const FormatException('找不到技能文件');
+      return _asset(id);
+    }
+    return _userText(id, path);
+  }
+
+  Future<String> _userText(String id, String path) async {
     var current = (await folder(id)).path;
     for (final part in path.split('/')) {
       if (part.isEmpty ||
@@ -104,7 +141,9 @@ class SkillStore {
   }
 
   Future<SkillDefinition> read(String id) async {
-    final skill = SkillDefinition.parse(await text(id));
+    final skill = await _isBuiltIn(id)
+        ? SkillDefinition.parse(await _asset(id), source: SkillSource.builtIn)
+        : SkillDefinition.parse(await _userText(id, 'SKILL.md'));
     if (skill.metadata.name != id) {
       throw const FormatException('name 与技能目录名不一致');
     }
@@ -124,6 +163,7 @@ class SkillStore {
             )
             .map((entry) => p.basename(entry.path))
             .toList();
+    if (selected == null) ids.addAll(builtIns.difference(ids.toSet()));
     for (final id in ids..sort()) {
       try {
         catalog.entries[id] = (await read(id)).metadata;
@@ -140,6 +180,7 @@ class SkillStore {
       throw const FormatException('技能文件超过 1 MiB');
     }
     final dir = await folder(id);
+    if (await _isBuiltIn(id)) throw const FormatException('内置技能只读，请使用其他名称');
     if (editing != null) {
       if (editing != id) throw const FormatException('编辑时不能修改 name，请新建技能');
       final file = File(p.join(dir.path, 'SKILL.md'));
