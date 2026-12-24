@@ -6,6 +6,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:llm_api/llm_api.dart';
 import 'package:path/path.dart' as p;
 
+import '../../data/project_files.dart';
 import '../../core/app_paths.dart';
 import '../../core/python_runtime.dart';
 import '../../models/app_config.dart';
@@ -1144,6 +1145,14 @@ class _ShellTool extends LlmTool {
     }
     if (pythonHint != null && pythonHint.isEmpty) pythonHint = null;
 
+    try {
+      final tmp = await ProjectFiles(p.absolute(sandbox)).directory('.tmp');
+      childEnv = {...?childEnv, for (final key in ['TMPDIR', 'TMP', 'TEMP']) key: tmp.path};
+    } on FileSystemException catch (error) {
+      return 'ERROR: $error';
+    } on FormatException catch (error) {
+      return 'ERROR: ${error.message}';
+    }
     final Process process;
     try {
       process = await Process.start(

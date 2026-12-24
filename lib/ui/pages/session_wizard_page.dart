@@ -11,6 +11,7 @@ import '../../models/session_params.dart';
 import '../../models/session_template.dart';
 import '../../models/task_item.dart';
 import '../../state/app_state.dart';
+import '../widgets/project_markdown.dart';
 import '../widgets/task_session_view.dart';
 import 'skills_page.dart';
 
@@ -176,6 +177,7 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
       providerId: _providerId,
       model: _model,
       systemPrompt: _composeSystemPrompt(),
+      includeWorkspaceRoot: _template?.usesWorkspaceRoot ?? true,
       skills: _skills,
       tools: _tools,
       toolCallsLimit: _limit,
@@ -382,7 +384,7 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
               contentPadding: EdgeInsets.zero,
               title: const Text('每个任务使用独立会话'),
               subtitle: Text(_isolateTasks
-                  ? '模型只看到当前任务的对话。系统提示和工作目录仍共用。'
+                  ? '各任务的对话相互隔离，共用系统提示、预置首轮对话和工作目录。'
                   : '所有任务共享对话历史，模型可以参考其他任务的内容。'),
               value: _isolateTasks,
               onChanged: (value) => setState(() => _isolateTasks = value),
@@ -399,7 +401,9 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
           const SizedBox(height: 12),
           _PromptSection(
             label: '① 会话提示词',
-            hint: '模板带入或手写的会话级提示词（顶行自动写入 工作空间根目录: <sandbox 绝对路径>）',
+            hint: _template?.usesWorkspaceRoot == false
+                ? '模板带入或手写的会话级提示词'
+                : '模板带入或手写的会话级提示词（顶行自动写入 工作空间根目录: <sandbox 绝对路径>）',
             child: TextField(
               controller: _system,
               minLines: 4,
@@ -423,7 +427,8 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
               controller: _extra,
               minLines: 3,
               maxLines: 8,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
+                suffixIcon: PromptMenu(_project?.sandbox, _extra, key: ValueKey((_projectId, _extra))),
                 labelText: '新增提示词（可选）',
               ),
             ),
@@ -539,14 +544,19 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: const Text('高级：预置首轮对话（可选）'),
-            subtitle: const Text('预先插入一对 user / assistant 消息作为上下文起点'),
+            subtitle: Text(_kind != SessionKind.task
+                ? '预先插入一对 user / assistant 消息作为上下文起点'
+                : _isolateTasks
+                    ? '每个任务都预填首轮对话，后续对话相互隔离。'
+                    : '仅在第一个任务预填首轮对话，后续任务沿用共享历史。'),
             childrenPadding: const EdgeInsets.only(top: 4),
             children: [
               TextField(
                 controller: _seedUser,
                 minLines: 3,
                 maxLines: 10,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
+                  suffixIcon: PromptMenu(_project?.sandbox, _seedUser, key: ValueKey((_projectId, _seedUser))),
                   labelText: '预设用户消息（留空则不插入）',
                   border: OutlineInputBorder(),
                 ),
@@ -556,7 +566,8 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
                 controller: _seedAssistant,
                 minLines: 3,
                 maxLines: 10,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
+                  suffixIcon: PromptMenu(_project?.sandbox, _seedAssistant, key: ValueKey((_projectId, _seedAssistant))),
                   labelText: '预设助手回复（需先填写用户消息）',
                   border: OutlineInputBorder(),
                 ),

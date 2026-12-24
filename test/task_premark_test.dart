@@ -58,6 +58,37 @@ Future<SessionController> _controller(Session session) async {
 }
 
 void main() {
+  test('共享模式仅首项预填，独立模式每项预填，均不重复发送或影响首发', () async {
+    final draft = _taskSession();
+    draft.messages.insertAll(1, [
+      SessionMessage(role: MessageRole.user, content: '预置问题'),
+      SessionMessage(role: MessageRole.assistant, content: '预置回复'),
+    ]);
+    draft.tasks.add(TaskItem(id: 't2', title: '任务二', content: '第二件事'));
+    final session = SessionXml.decode(SessionXml.encode(draft), filePath: '/tmp/ts1.xml');
+    expect(session.taskMessages('t2'), isEmpty);
+    expect(session.taskHasReply('t2'), isFalse);
+    session.messages.add(SessionMessage(
+      role: MessageRole.user, taskId: 't2', content: '第二件事',
+    ));
+    for (final isolated in [false, true]) {
+      session.isolateTasks = isolated;
+      expect(session.taskHistory('t1').map((m) => m.content),
+          ['sys', '预置问题', '预置回复', '做第一件事']);
+      expect(session.taskHistory('t2').map((m) => m.content), [
+        'sys',
+        if (isolated) ...['预置问题', '预置回复'],
+        '第二件事',
+      ]);
+      final request = await buildChatMessages(session, provider: _provider, taskId: 't2');
+      expect(request.map((m) => m.content), [
+        'sys', '预置问题', '预置回复',
+        if (!isolated) '【任务：任务一】\n做第一件事',
+        '【任务：任务二】\n第二件事',
+      ]);
+    }
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));

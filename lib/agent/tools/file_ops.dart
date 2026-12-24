@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:llm_api/llm_api.dart';
 import 'package:path/path.dart' as p;
 
+import '../../data/project_files.dart';
 import '../../models/shell_exec.dart';
 import 'path_guard.dart';
 
@@ -237,6 +238,10 @@ Future<void> _collectGrepFiles(
     if (files.length >= 5000) return;
     if (entity is Directory) {
       if (p.basename(entity.path) == '.git') continue;
+      if (p.equals(dir.absolute.path, base) &&
+          ProjectFiles.builtins.contains(p.basename(entity.path))) {
+        continue;
+      }
       if (_ignored(entity, active)) continue;
       await _collectGrepFiles(entity, base, filePattern, files, active);
     } else if (entity is File) {
@@ -414,7 +419,7 @@ LlmTool buildGrepFileTool(PathGuard guard) => FunctionTool(
       name: 'grep_file',
       description: '在沙箱内按正则检索文件内容（纯 Dart 实现，不依赖外部 grep 命令）。'
           '默认递归搜索 path 目录下的所有文本文件，可用 glob 过滤文件名（如 **/*.py）；'
-          '会自动跳过 .gitignore 里列出的文件、目录与 .git；'
+          '会自动跳过 .gitignore 里列出的文件、目录与 .git；默认跳过项目根目录的 .memory、.tmp、.saved，指定 path 可搜索；'
           '输出格式为 路径:行号: 匹配行，二进制文件自动跳过。',
       parameters: objectSchema(
         properties: {

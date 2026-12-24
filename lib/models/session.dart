@@ -124,6 +124,24 @@ class Session {
     return null;
   }
 
+  /// 共享历史只在列表首项预填，独立历史则每项预填。
+  /// 预置消息不计入 taskMessages，以免跳过任务首发或误判已有回复。
+  Iterable<SessionMessage> taskHistory(String? taskId, {
+    List<SessionMessage>? history,
+  }) sync* {
+    var inPrelude = isolateTasks || (tasks.isNotEmpty && tasks.first.id == taskId);
+    for (final message in history ?? messages) {
+      if (message.taskId != null) {
+        inPrelude = false;
+        if (message.taskId == taskId) yield message;
+      } else if (message.role == MessageRole.system ||
+          (inPrelude && (message.role == MessageRole.user ||
+              message.role == MessageRole.assistant))) {
+        yield message;
+      }
+    }
+  }
+
   /// The conversation messages belonging to one task item.
   List<SessionMessage> taskMessages(String taskId) => messages
       .where((m) => m.role != MessageRole.system && m.taskId == taskId)

@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../models/message_attachment.dart';
 import '../../models/session_message.dart';
+import 'project_markdown.dart';
 import 'markdown_view.dart';
 import 'thinking_block.dart';
 import 'tool_call_block.dart';
@@ -16,6 +17,7 @@ class MessageBubble extends StatelessWidget {
   const MessageBubble({
     super.key,
     required this.message,
+    this.projectRoot,
     this.isLastUser = false,
     this.onEdit,
     this.onDelete,
@@ -24,6 +26,7 @@ class MessageBubble extends StatelessWidget {
   });
 
   final SessionMessage message;
+  final String? projectRoot;
   final bool isLastUser;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
@@ -82,6 +85,18 @@ class MessageBubble extends StatelessWidget {
     }
   }
 
+  List<Widget> _saveButtons(BuildContext context, String text) => [
+      if (text.isNotEmpty && projectRoot != null)
+        for (final elsewhere in [true, false])
+          IconButton(
+            tooltip: elsewhere ? '另存' : '存盘',
+            iconSize: 16,
+            visualDensity: VisualDensity.compact,
+            icon: Icon(elsewhere ? Icons.save_as_outlined : Icons.save_outlined),
+            onPressed: () => saveMarkdown(context, projectRoot!, text, elsewhere),
+          ),
+    ];
+
   Widget _copyButton(BuildContext context, String text, {String tooltip = '复制 Markdown 原文'}) =>
       IconButton(
         tooltip: tooltip,
@@ -110,8 +125,8 @@ class MessageBubble extends StatelessWidget {
               ),
               child: text.isEmpty ? const SizedBox.shrink() : markdownView(text),
             ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (message.sentAt != null) ...[
                   Icon(
@@ -130,6 +145,14 @@ class MessageBubble extends StatelessWidget {
                   const SizedBox(width: 8),
                 ],
                 _copyButton(context, text),
+                IconButton(
+                  tooltip: '删除',
+                  iconSize: 16,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onDelete,
+                  icon: const Icon(Icons.delete_outline),
+                ),
+                ..._saveButtons(context, text),
                 if (isLastUser)
                   IconButton(
                     tooltip: '编辑并重发',
@@ -138,13 +161,6 @@ class MessageBubble extends StatelessWidget {
                     onPressed: onEdit,
                     icon: const Icon(Icons.edit_outlined),
                   ),
-                IconButton(
-                  tooltip: '删除',
-                  iconSize: 16,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onDelete,
-                  icon: const Icon(Icons.delete_outline),
-                ),
               ],
             ),
           ],
@@ -277,8 +293,8 @@ class MessageBubble extends StatelessWidget {
             // The reply is copied from its Markdown source, never from the
             // rendered (syntax-highlighted) view.
             if (text.isNotEmpty || message.hasReasoning)
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   _copyButton(context, text),
                   if (onDelete != null)
@@ -289,6 +305,7 @@ class MessageBubble extends StatelessWidget {
                       onPressed: onDelete,
                       icon: const Icon(Icons.delete_outline),
                     ),
+                  ..._saveButtons(context, text),
                 ],
               ),
             // 接收（最后一个字）时间 + 本轮耗时（与起始 user 的发送时间相减）。

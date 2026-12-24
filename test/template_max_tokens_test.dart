@@ -73,6 +73,35 @@ void main() {
   });
 
   group('template editor page', () {
+    for (final missing in [true, false]) {
+      testWidgets('模板引用的服务 ID ${missing ? "已移除" : "重复"}时仍能打开编辑页', (tester) async {
+        late AppState state;
+        await tester.runAsync(() async {
+          state = await _buildState();
+        });
+        state.config.providers = [
+          ProviderConfig(id: 'other', name: 'Other', baseUrl: 'https://api.test'),
+          if (!missing)
+            for (final name in ['First', 'Second'])
+              ProviderConfig(id: 'longcat', name: name, baseUrl: 'https://api.test'),
+        ];
+        state.templates = [
+          SessionTemplate(id: 'old', name: '旧模板', provider: 'longcat', model: 'old-model'),
+        ];
+        await tester.pumpWidget(
+          ChangeNotifierProvider<AppState>.value(
+            value: state,
+            child: MaterialApp(theme: testTheme(), home: TemplatesPage()),
+          ),
+        );
+        await tester.tap(find.text('旧模板'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text(missing ? 'longcat（服务已移除）' : 'First'), findsOneWidget);
+        expect(find.text('old-model'), findsOneWidget);
+      });
+    }
+
     testWidgets('takes an explicit output cap and saves it', (tester) async {
       // 编辑页较长，撑高视口让所有字段都被构建（ListView 是懒加载的）。
       tester.view.physicalSize = const Size(1000, 2600);

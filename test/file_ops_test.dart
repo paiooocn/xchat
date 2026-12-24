@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xchat/agent/tools/file_ops.dart';
+import 'package:xchat/data/project_files.dart';
 import 'package:xchat/agent/tools/path_guard.dart';
 
 void main() {
@@ -21,6 +22,36 @@ void main() {
       ..writeAsStringSync(content);
     return file;
   }
+
+  test('项目 Markdown 存盘、加载及另存', () async {
+    final files = ProjectFiles(sandbox.path);
+    await files.initialize();
+    await files.save('.saved', '示例', '# 原文');
+    await files.save('文档/草稿', '回复.md', '内容');
+    expect(await files.prompts(), ['示例.md']);
+    expect(await files.read('示例.md'), '# 原文');
+    expect(File('${sandbox.path}/文档/草稿/回复.md').readAsStringSync(), '内容');
+    await expectLater(files.save('.saved', '示例', '覆盖'), throwsFormatException);
+    await expectLater(files.save('../外部', '示例', ''), throwsFormatException);
+    if (!Platform.isWindows) {
+      await Link('${sandbox.path}/link').create(sandbox.parent.path);
+      await expectLater(files.save('link', '示例', ''), throwsFormatException);
+    }
+  });
+
+  test('grep_file 默认跳过内置目录，显式指定路径可搜索', () async {
+    for (final dir in ['.tmp', '.saved', '.memory', 'docs']) {
+      write('$dir/example.md', 'needle');
+    }
+    final tool = buildGrepFileTool(PathGuard(sandbox.path));
+    final result = await tool.call({'pattern': 'needle'});
+    expect('$result', contains('docs'));
+    for (final dir in ProjectFiles.builtins) {
+      expect('$result', isNot(contains(dir)));
+      final explicit = await tool.call({'pattern': 'needle', 'path': dir});
+      expect('$explicit', contains('example.md'));
+    }
+  });
 
   group('mv_file', () {
     test('重命名文件', () async {

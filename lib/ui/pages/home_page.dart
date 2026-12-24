@@ -3530,11 +3530,11 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
     if (controller == null || session == null) {
       return const Center(child: Text('会话不存在'));
     }
-    // 任务式会话只看当前任务项的消息；普通会话（taskId 为空）看全部。
-    final messages = session.messages
-        .where((m) =>
-            m.role != MessageRole.system &&
-            (widget.taskId == null || m.taskId == widget.taskId))
+    final history = widget.taskId == null
+        ? session.messages
+        : session.taskHistory(widget.taskId);
+    final messages = history
+        .where((m) => m.role != MessageRole.system)
         .toList(growable: false);
     final lastUserIndex =
         SessionOps.lastUserIndex(session, onlyTaskId: widget.taskId);
@@ -3614,12 +3614,17 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
                   key: isLastUser ? _lastUserKey : null,
                   padding: const EdgeInsets.only(bottom: 16),
                   child: MessageBubble(
+                    projectRoot: context.read<AppState>().projectById(session.projectId)?.sandbox ?? session.sandbox,
                     message: message,
                     isLastUser: isLastUser,
                     turnUserAt: turnUserAt,
                     onEdit: () => _editLastUser(context, session),
                     onDelete: () async {
-                      final ok = await confirmDelete(context, '这条消息');
+                      final shared = widget.taskId != null && message.taskId == null;
+                      final ok = await confirmDelete(
+                        context,
+                        shared ? '所有任务共用的这条预置消息' : '这条消息',
+                      );
                       if (!ok) return;
                       SessionOps.deleteMessage(session, globalIndex);
                       await controller.save();

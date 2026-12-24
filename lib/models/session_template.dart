@@ -42,6 +42,8 @@ class SessionTemplate {
   SessionParams params;
   List<String> skills;
   List<String> tools;
+
+  bool get usesWorkspaceRoot => toolCallsLimit != 0 && tools.isNotEmpty;
   List<String> tags;
 
   /// 系统提示词的配置方式。[current mode][SystemPromptMode] 决定

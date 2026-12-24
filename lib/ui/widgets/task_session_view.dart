@@ -517,7 +517,7 @@ class TaskChatHeader extends StatelessWidget {
                       : (task?.done == true
                           ? '已完成：取消勾选「完成」后才能继续对话'
                           : session.isolateTasks
-                              ? '独立会话（模型只看到本任务的对话）'
+                              ? '独立会话（共用预置首轮对话）'
                               : '本任务下的对话（模型仍可见整个会话历史）'),
                   style: theme.textTheme.bodySmall,
                 ),
@@ -773,7 +773,7 @@ class _AutoRunDialogState extends State<_AutoRunDialog> {
             Text(
               '按列表顺序逐个执行：每个任务先把任务内容作为该任务的第一条 user '
               '消息发出，再把这一轮完整跑完才进入下一个（中途可随时停止）。'
-              '${widget.session.isolateTasks ? "每个任务只使用自己的对话历史。" : "所有任务共享对话历史。"}',
+              '${widget.session.isolateTasks ? "各任务共用预置首轮对话，后续对话相互隔离。" : "所有任务共享对话历史。"}',
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),

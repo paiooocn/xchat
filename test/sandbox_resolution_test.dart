@@ -13,6 +13,7 @@ import 'package:xchat/data/xml/project_xml.dart';
 import 'package:xchat/data/xml/session_xml.dart';
 import 'package:xchat/models/project.dart';
 import 'package:xchat/models/session.dart';
+import 'package:xchat/models/session_template.dart';
 import 'package:xchat/state/app_state.dart';
 
 /// Builds an [AppState] rooted at a fresh temp dir, mirroring app wiring.
@@ -154,6 +155,26 @@ void main() {
       final built = await buildState();
       final session = await built.state.createSession();
       expect(session.sandbox, built.paths.sessionSandboxDir(session.id));
+    });
+
+    test('仅启用工具调用的模板注入工作空间根目录', () async {
+      final built = await buildState();
+      for (final (limit, tools, enabled) in [
+        (0, ['read_file'], false),
+        (10, <String>[], false),
+        (10, ['read_file'], true),
+      ]) {
+        final session = built.state.createFromTemplateDraft(SessionTemplate(
+          id: 'test',
+          name: '模板',
+          systemPrompt: '正文',
+          tools: tools,
+          toolCallsLimit: limit,
+        ));
+        expect(session.sandbox, isNotEmpty);
+        expect(session.messages.first.content,
+            enabled ? '工作空间根目录: ${session.sandbox}\n\n正文' : '正文');
+      }
     });
 
     test('createSession writes the workspace-root line to the prompt top',

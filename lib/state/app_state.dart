@@ -5,6 +5,7 @@ import 'package:llm_api/llm_api.dart' as llm;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/project_files.dart';
 import '../agent/mcp/extension_hub.dart';
 import '../agent/tools/builtin_tools.dart';
 import '../core/app_paths.dart';
@@ -258,6 +259,9 @@ class AppState extends ChangeNotifier {
     await refreshArchivedProjects();
     await refreshNotes();
     // A project whose `.memory/` was removed by hand gets it back on start.
+    for (final project in projects) {
+      await ProjectFiles(project.sandbox).initialize();
+    }
     await healProjectMemory();
   }
 
@@ -856,6 +860,7 @@ class AppState extends ChangeNotifier {
     String title = '',
     String? providerId,
     String? model,
+    bool includeWorkspaceRoot = true,
     String? systemPrompt,
     SessionParams? params,
     List<String>? skills,
@@ -877,6 +882,7 @@ class AppState extends ChangeNotifier {
       title: title,
       providerId: providerId,
       model: model,
+      includeWorkspaceRoot: includeWorkspaceRoot,
       systemPrompt: systemPrompt,
       params: params,
       skills: skills,
@@ -908,6 +914,7 @@ class AppState extends ChangeNotifier {
     String title = '',
     String? providerId,
     String? model,
+    bool includeWorkspaceRoot = true,
     String? systemPrompt,
     SessionParams? params,
     List<String>? skills,
@@ -937,7 +944,9 @@ class AppState extends ChangeNotifier {
     // prompt is assembled — so every creation path (wizard page, welcome page,
     // template draft) gets it, no matter which UI produced the session.
     final withMemory = useMemoryProtocol ?? _memoryEnabledFor(project);
-    final basePrompt = injectWorkspaceRoot(systemPrompt ?? '', resolvedSandbox);
+    final basePrompt = includeWorkspaceRoot
+        ? injectWorkspaceRoot(systemPrompt ?? '', resolvedSandbox)
+        : systemPrompt ?? '';
     final prompt = withMemory
         ? injectMemoryProtocol(basePrompt, projectName: project?.name ?? '')
         : basePrompt;
@@ -962,9 +971,6 @@ class AppState extends ChangeNotifier {
       tools: tools ?? List<String>.of(config.defaultTools),
       params: params ?? config.defaultParams.copyWith(),
       messages: <SessionMessage>[
-        // The workspace-root line (`工作空间根目录: <绝对路径>`) is written to the
-        // top of the system prompt automatically; users never type it (nor the
-        // old `工作空间根目录: {sandbox}` placeholder) themselves.
         // The memory protocol (project `.memory/` index) is appended as a
         // separate section when the project carries one.
         SessionMessage(
@@ -1080,6 +1086,7 @@ class AppState extends ChangeNotifier {
       providerId: template.provider.isNotEmpty ? template.provider : null,
       model: template.model.isNotEmpty ? template.model : null,
       systemPrompt: template.systemPrompt,
+      includeWorkspaceRoot: template.usesWorkspaceRoot,
       params: template.params.copyWith(),
       skills: List<String>.of(template.skills),
       tools: List<String>.of(template.tools),
@@ -1374,6 +1381,7 @@ class AppState extends ChangeNotifier {
       showCodeFiles: showCodeFiles,
     );
     await projectRepository.write(project);
+    await ProjectFiles(project.sandbox).initialize();
     // A project with a memory index starts with the skeleton in place; the
     // agent fills it in from there.
     if (memoryEnabled) {

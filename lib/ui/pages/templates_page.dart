@@ -235,9 +235,9 @@ class _TemplateEditorPageState extends State<_TemplateEditorPage> {
   }
 
   List<String> _modelOptions(AppState state) {
-    final provider = state.providerById(_providerId);
+    final provider = state.config.providerById(_providerId);
     return <String>{
-      ...provider.models,
+      ...?provider?.models,
       if (_model.text.trim().isNotEmpty) _model.text.trim(),
     }.toList();
   }
@@ -314,6 +314,11 @@ class _TemplateEditorPageState extends State<_TemplateEditorPage> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    // Keep the first match, consistent with AppConfig.providerById.
+    final providers = <String, ProviderConfig>{};
+    for (final provider in state.config.providers) {
+      providers.putIfAbsent(provider.id, () => provider);
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('模板编辑'),
@@ -330,7 +335,13 @@ class _TemplateEditorPageState extends State<_TemplateEditorPage> {
             initialValue: _providerId.isEmpty ? null : _providerId,
             decoration: const InputDecoration(labelText: 'Provider'),
             items: [
-              for (final provider in state.config.providers)
+              if (_providerId.isNotEmpty && !providers.containsKey(_providerId))
+                DropdownMenuItem(
+                  value: _providerId,
+                  enabled: false,
+                  child: Text('$_providerId（服务已移除）'),
+                ),
+              for (final provider in providers.values)
                 DropdownMenuItem(value: provider.id, child: Text(provider.name)),
             ],
             onChanged: (value) => setState(() {
@@ -417,7 +428,7 @@ class _TemplateEditorPageState extends State<_TemplateEditorPage> {
           const SizedBox(height: 12),
           SkillPickerTile(
             selected: _skills,
-            limit: () => state.providerById(_providerId).specFor(_model.text.trim())?.toolCall == false
+            limit: () => state.config.providerById(_providerId)?.specFor(_model.text.trim())?.toolCall == false
                 ? 0 : int.tryParse(_limit.text.trim()) ?? 0,
             onChanged: (ids) => setState(() => _skills = ids),
           ),
