@@ -59,7 +59,7 @@ class ProjectFiles {
     return names..sort();
   }
 
-  Future<String> read(String name) async {
+  Future<File> _savedFile(String name) async {
     _validate(name);
     final dir = await directory('.saved', create: false);
     final path = p.join(dir.path, name);
@@ -68,7 +68,16 @@ class ProjectFiles {
             FileSystemEntityType.file) {
       throw const FormatException('提示词文件不存在或为链接');
     }
-    return File(path).readAsString();
+    return File(path);
+  }
+
+  Future<String> read(String name) async =>
+      (await _savedFile(name)).readAsString();
+
+  Future<void> append(String name, String text) async {
+    final file = await _savedFile(name);
+    final separator = await file.length() == 0 ? '' : '\n\n';
+    await file.writeAsString('$separator$text', mode: FileMode.append);
   }
 
   Future<String> save(String folder, String name, String text) async {

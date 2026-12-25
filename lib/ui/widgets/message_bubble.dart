@@ -86,7 +86,7 @@ class MessageBubble extends StatelessWidget {
   }
 
   List<Widget> _saveButtons(BuildContext context, String text) => [
-      if (text.isNotEmpty && projectRoot != null)
+      if (text.isNotEmpty && projectRoot != null) ...[
         for (final elsewhere in [true, false])
           IconButton(
             tooltip: elsewhere ? '另存' : '存盘',
@@ -95,6 +95,8 @@ class MessageBubble extends StatelessWidget {
             icon: Icon(elsewhere ? Icons.save_as_outlined : Icons.save_outlined),
             onPressed: () => saveMarkdown(context, projectRoot!, text, elsewhere),
           ),
+        AppendMarkdownButton(projectRoot!, text),
+      ],
     ];
 
   Widget _copyButton(BuildContext context, String text, {String tooltip = '复制 Markdown 原文'}) =>

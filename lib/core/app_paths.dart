@@ -3,17 +3,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'storage_migration.dart';
 
 /// Resolves and creates the on-disk layout under the data root.
 ///
-/// Android target: the shared, externally readable
-/// `{shared storage}/com.yimo.xchat/data`, e.g.
-/// `/sdcard/com.yimo.xchat/data` (`/sdcard` ≡ `/storage/emulated/0`).
-/// Writing there needs "all files access" (Android 11+) or legacy external
-/// storage (Android 10); without it the app degrades to its private external
-/// dir (`Android/data/<pkg>/app_flutter`, private on Android 11+).
+/// Android uses internal storage. Shared copies go through SAF.
 /// Desktop: `~/Documents/XChat`.
 ///
 /// ```
@@ -34,15 +30,6 @@ class AppPaths {
   String get root => _root;
 
   static const _rootKey = 'xchat_root';
-  static const _askedKey = 'xchat_storage_permission_asked';
-
-  /// Package-qualified subdir under every shared base.
-  static const _sharedSubdir = <String>['com.yimo.xchat', 'data'];
-
-  /// Candidate bases of shared (externally readable) storage.
-  /// `/storage/emulated/0` is the canonical path, `/sdcard` its well-known alias.
-  static const _sharedBases = <String>['/storage/emulated/0', '/sdcard'];
-
   static AppPaths? _instance;
 
   static AppPaths get instance {
@@ -57,7 +44,7 @@ class AppPaths {
 
   /// Resolves the data root and creates its layout.
   ///
-  /// Candidates are tried in order — explicit override, persisted root, shared
+  /// Candidates are tried in order — explicit override, persisted desktop root,
   /// default, private fallbacks — and the first one that can be created and
   /// written wins. This must never throw: a broken/unavailable root (missing
   /// dir, unmounted storage, missing permission, ...) has to degrade to a
@@ -66,7 +53,7 @@ class AppPaths {
   static Future<AppPaths> init({String? overrideRoot}) async {
     final prefs = await SharedPreferences.getInstance();
     final override = overrideRoot?.trim();
-    final stored = prefs.getString(_rootKey)?.trim();
+    final stored = Platform.isAndroid ? null : prefs.getString(_rootKey)?.trim();
     final hasStored = stored != null && stored.isNotEmpty;
 
     AppPaths? paths = await _firstUsable(<String>[
@@ -106,28 +93,6 @@ class AppPaths {
       _instance = paths;
     } else {
       current._root = paths.root;
-    }
-  }
-
-  /// Asks for the permission that makes the shared data dir writable on Android
-  /// ("all files access" on 11+, storage on 10-). No-op elsewhere, when the
-  /// shared dir is already writable, or when the user was already asked once
-  /// (unless [force], e.g. from the settings page).
-  static Future<void> requestSharedAccess({bool force = false}) async {
-    if (kIsWeb || !Platform.isAndroid) return;
-    try {
-      if (await _sharedRootWritable()) return;
-      final prefs = await SharedPreferences.getInstance();
-      if (!force && (prefs.getBool(_askedKey) ?? false)) return;
-      await prefs.setBool(_askedKey, true);
-      if (await Permission.storage.isGranted) return;
-      if (!await Permission.manageExternalStorage.isGranted) {
-        // Opens the system "all files access" page for this app.
-        await Permission.manageExternalStorage.request();
-      }
-      await Permission.storage.request();
-    } catch (error) {
-      debugPrint('AppPaths: 存储权限申请失败: $error');
     }
   }
 
@@ -257,7 +222,7 @@ class AppPaths {
     return null;
   }
 
-  /// Best default root — shared → private → emergency. Never throws; as a very
+  /// Best default root — private → emergency. Never throws; as a very
   /// last resort an unprobed system-temp root keeps startup alive.
   static Future<AppPaths> _defaultPaths() async {
     final paths = await _firstUsable(await _defaultRoots()) ??
@@ -265,28 +230,8 @@ class AppPaths {
     return paths ?? AppPaths._(p.join(Directory.systemTemp.path, 'XChat'));
   }
 
-  /// Default roots in order of preference:
-  /// 1. shared `{shared}/com.yimo.xchat/data` (externally readable),
-  /// 2. app-specific external `Android/data/<pkg>/app_flutter` (permission-free
-  ///    but private on Android 11+),
-  /// 3. internal `Documents/XChat`.
   static Future<List<String>> _defaultRoots() async {
     final roots = <String>[];
-    if (!kIsWeb && Platform.isAndroid) {
-      for (final base in _sharedBases) {
-        roots.add(p.joinAll(<String>[base, ..._sharedSubdir]));
-      }
-      try {
-        // `getExternalFilesDir` also materializes `Android/data/<pkg>`, which
-        // plain mkdirs() is not allowed to create under scoped storage.
-        final ext = await getExternalStorageDirectory();
-        if (ext != null) {
-          roots.add(p.normalize(p.join(p.dirname(ext.path), 'app_flutter')));
-        }
-      } catch (_) {
-        // Ignore — later candidates still apply.
-      }
-    }
     try {
       final docs = await getApplicationDocumentsDirectory();
       roots.add(p.join(docs.path, 'XChat'));
@@ -311,22 +256,6 @@ class AppPaths {
     }
   }
 
-  static Future<bool> _sharedRootWritable() async {
-    for (final base in _sharedBases) {
-      try {
-        final dir = Directory(p.joinAll(<String>[base, ..._sharedSubdir]));
-        await dir.create(recursive: true);
-        final probe = File(p.join(dir.path, '.write_probe'));
-        await probe.writeAsString('ok', flush: true);
-        await probe.delete();
-        return true;
-      } catch (_) {
-        // Try the next base.
-      }
-    }
-    return false;
-  }
-
   /// Creates the layout and proves the root is actually writable.
   Future<void> _prepare() async {
     await ensureDirs();
@@ -335,61 +264,40 @@ class AppPaths {
     await probe.delete();
   }
 
-  /// One-time move of data from previous default roots when the root is the
-  /// default, so changing the default never orphans existing data. Best-effort.
+  /// Recover the old permission-free fallback. Keep the original intact.
+  /// Public storage requires user selection through the system picker.
   Future<void> _migrateLegacy(bool hasStoredRoot) async {
     if (hasStoredRoot || kIsWeb || !Platform.isAndroid) return;
     try {
       if (await File(configFile).exists() ||
           await File(indexFile).exists() ||
           !await Directory(sessionsDir).list().isEmpty) {
-        return; // Root already holds data — never merge over it.
+        return;
       }
-      for (final source in await _oldDefaultRoots(root)) {
-        final legacy = Directory(source);
-        if (!await legacy.exists()) continue;
-        await for (final entry in legacy.list(followLinks: false)) {
-          final target = p.join(root, p.basename(entry.path));
-          try {
-            await entry.rename(target);
-          } catch (_) {
-            // Internal → shared crosses mount points: copy instead.
-            await _copyTree(entry, target);
-            await entry.delete(recursive: true);
-          }
-        }
-        await legacy.delete(recursive: true);
+      final ext = await getExternalStorageDirectory();
+      if (ext == null) return;
+      final legacy = Directory(p.join(p.dirname(ext.path), 'app_flutter'));
+      if (!await legacy.exists() || p.equals(root, legacy.path)) return;
+      await for (final entry in legacy.list(followLinks: false)) {
+        final name = p.basename(entry.path);
+        if (name == 'index.json') continue; // Rebuild with new absolute paths.
+        await _copyTree(entry,p.join(root, name));
       }
     } catch (error) {
       debugPrint('AppPaths: 旧数据迁移失败: $error');
     }
   }
 
-  /// Earlier Android defaults: internal `Documents/XChat` and the app-specific
-  /// external `app_flutter`.
-  static Future<List<String>> _oldDefaultRoots(String current) async {
-    final sources = <String>[];
-    try {
-      final docs = await getApplicationDocumentsDirectory();
-      sources.add(p.join(docs.path, 'XChat'));
-      final ext = await getExternalStorageDirectory();
-      if (ext != null) {
-        sources.add(p.normalize(p.join(p.dirname(ext.path), 'app_flutter')));
-      }
-    } catch (_) {
-      // Whatever resolves is migrated; the rest is left untouched.
-    }
-    return [for (final source in sources) if (!p.equals(source, current)) source];
-  }
-
-  static Future<void> _copyTree(FileSystemEntity from, String to) async {
+  Future<void> _copyTree(FileSystemEntity from, String to) async {
     if (from is Directory) {
       await Directory(to).create(recursive: true);
       await for (final entry in from.list(followLinks: false)) {
         await _copyTree(entry, p.join(to, p.basename(entry.path)));
       }
     } else if (from is File) {
-      await from.copy(to);
+      if (await File(to).exists()) return;
+      final file = await from.copy(to);
+      await relocateXml(file, p.relative(to, from: root),root);
     }
   }
 }

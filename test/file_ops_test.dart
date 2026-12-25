@@ -39,6 +39,24 @@ void main() {
     }
   });
 
+  test('追加保留 Markdown 原文，仅允许已存在的 .saved 文件', () async {
+    final files = ProjectFiles(sandbox.path);
+    await files.save('.saved', '记录', '');
+    await files.append('记录.md', '# 第一条');
+    await files.append('记录.md', '**第二条**');
+    expect(await files.read('记录.md'), '# 第一条\n\n**第二条**');
+    final other = write('外部.md', '原文');
+    write('.saved/普通.txt', '原文');
+    for (final name in ['不存在.md', '../外部.md', '普通.txt']) {
+      await expectLater(files.append(name, '内容'), throwsFormatException);
+    }
+    if (!Platform.isWindows) {
+      await Link('${sandbox.path}/.saved/链接.md').create(other.path);
+      await expectLater(files.append('链接.md', '内容'), throwsFormatException);
+    }
+    expect(await other.readAsString(), '原文');
+  });
+
   test('grep_file 默认跳过内置目录，显式指定路径可搜索', () async {
     for (final dir in ['.tmp', '.saved', '.memory', 'docs']) {
       write('$dir/example.md', 'needle');

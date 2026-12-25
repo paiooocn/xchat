@@ -12,6 +12,7 @@ import '../../models/app_config.dart';
 import '../../models/search_engine_config.dart';
 import '../../models/session_params.dart';
 import '../../state/app_state.dart';
+import 'shared_folder_settings.dart';
 import 'compress_prompts_page.dart';
 import 'font_test_page.dart';
 import 'templates_page.dart';
@@ -145,49 +146,41 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           _section('数据目录'),
           Text(PathsSection.label(PathsSection.current)),
-          const Text(
-            '目标: {外部存储}/com.yimo.xchat/data（外部可读；Android 11+ 需“所有文件访问”权限，'
-            '未授权时回退应用私有目录）',
-            style: TextStyle(fontSize: 12, color: Colors.grey),
-          ),
-          TextField(
-            controller: _root,
-            decoration: const InputDecoration(labelText: '$kAppBrandName 根目录'),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton(
-                onPressed: () async {
-                  try {
-                    await AppPaths.setRoot(_root.text.trim());
-                  } catch (error) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('目录不可用，未保存: $error')),
-                      );
+          if (Platform.isAndroid)
+            const SharedFolderSettings()
+          else ...[
+            TextField(
+              controller: _root,
+              decoration: const InputDecoration(labelText: '$kAppBrandName 根目录'),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton(
+                  onPressed: () async {
+                    try {
+                      await AppPaths.setRoot(_root.text.trim());
+                    } catch (error) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('目录不可用，未保存: $error')),
+                        );
+                      }
+                      return;
                     }
-                    return;
-                  }
-                  if (context.mounted) setState(() {});
-                },
-                child: const Text('应用新目录'),
-              ),
-              OutlinedButton(
-                onPressed: () => openInEditor(AppPaths.instance.configFile, config.editorCommand),
-                child: const Text('打开 config.json'),
-              ),
-              OutlinedButton(
-                onPressed: () async {
-                  await AppPaths.requestSharedAccess(force: true);
-                  if (context.mounted) setState(() {});
-                },
-                child: const Text('申请外部存储权限'),
-              ),
-            ],
-          ),
+                    if (context.mounted) setState(() {});
+                  },
+                  child: const Text('应用新目录'),
+                ),
+                OutlinedButton(
+                  onPressed: () => openInEditor(AppPaths.instance.configFile, config.editorCommand),
+                  child: const Text('打开 config.json'),
+                ),
+              ],
+            ),
+          ],
           _section('项目记忆索引'),
           Text(
             '项目的记忆索引在工作目录下的 .memory/（README / STATE / ARCHITECTURE / '
