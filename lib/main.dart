@@ -25,7 +25,6 @@ Future<void> main() async {
   // not count suspended time) and the "interrupted in background" hint.
   AppActivity.instance.attach();
   final paths = await AppPaths.init();
-  if (Platform.isAndroid) await SharedFolder.instance.start(paths.root);
   final index = IndexRepository(paths);
   final state = AppState(
     paths: paths,
@@ -41,6 +40,28 @@ Future<void> main() async {
     // Startup must survive an unreadable/broken data root or file; the user can
     // pick a working directory from the settings page.
     debugPrint('启动加载数据失败: $error');
+  }
+
+  if (Platform.isAndroid) {
+    SharedFolder.instance.onPull = (files) async {
+      if (files.any((f) => f.startsWith('templates/'))) {
+        await state.refreshTemplates();
+      }
+      if (files.any(
+        (f) =>
+            f.startsWith('notes/') ||
+            RegExp(r'^(projects|sessions)/[^/]+\.xml$').hasMatch(f),
+      )) {
+        await index.rebuild();
+        await state.refreshAfterSync(
+          files
+              .where((f) => f.startsWith('sessions/'))
+              .map((f) => f.substring(9).replaceFirst(RegExp(r'\.xml$'), '')),
+        );
+        await state.refreshNotes();
+      }
+    };
+    await SharedFolder.instance.start(paths.root);
   }
 
   // Desktop only: restore the user-selected window size on launch. Applied in
@@ -77,8 +98,10 @@ Future<void> _showWindow(String value) async {
   );
   // Never await this before `runApp`: the callback fires only once the engine
   // is ready to show, which requires the widget tree to have been built.
-  unawaited(windowManager.waitUntilReadyToShow(options, () async {
-    await windowManager.show();
-    await windowManager.focus();
-  }));
+  unawaited(
+    windowManager.waitUntilReadyToShow(options, () async {
+      await windowManager.show();
+      await windowManager.focus();
+    }),
+  );
 }

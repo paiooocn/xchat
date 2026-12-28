@@ -177,74 +177,111 @@ class SharedFolder extends ChangeNotifier with WidgetsBindingObserver {
         'id': id,
       }))!;
 
+  Future<void> Function(Set<String>)? onPull;
+
+  Future<String?> _stamp(String path) async {
+    final type = await FileSystemEntity.type(path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return null;
+    if (type != FileSystemEntityType.file) throw StateError('文件类型变化 $path');
+    final stat = await File(path).stat();
+    return '${stat.modified.microsecondsSinceEpoch}:${stat.size}';
+  }
+
   Future<void> sync({bool quick = false}) => _run(() async {
     final uri = tree!;
     var copied = 0, conflicts = 0;
-    // Resolve SAF directories lazily. An idle automatic pass only stats local files.
-    Future<void> visit(
-      Directory dir,
-      Future<String?> Function() resolve,
-    ) async {
-      String? parent;
-      Map<String, dynamic>? children;
-      Future<Map?> lookup(String name) async {
-        if (children == null) {
-          parent = await resolve();
-          children = await _list(uri, parent);
-        }
-        return children![name] as Map?;
-      }
+    final pulled = <String>{};
+    final seen = <String>{};
 
+    Future<void> visit(Directory dir, String? parent) async {
+      final children = await _list(uri, parent);
+      final names = {...children.keys};
+      if (await dir.exists()) {
+        await for (final entry in dir.list(followLinks: false)) {
+          names.add(p.basename(entry.path));
+        }
+      }
       final written = <String, String>{};
-      await for (final entry in dir.list(followLinks: false)) {
-        final name = p.basename(entry.path);
-        if (!safePart(name) ||
-            (dir.path == root &&
-                (!groups.contains(name) || entry is! Directory))) {
+      for (final name in names) {
+        if (!safePart(name) || (parent == null && !groups.contains(name))) {
           continue;
         }
-        if (entry is Directory) {
-          await visit(entry, () async {
-            final remote = await lookup(name);
-            if (remote != null) {
-              if (remote['dir'] != true) throw StateError('共享目录中已有同名文件 $name');
-              return remote['id'] as String;
-            }
-            return (await channel.invokeMethod<String>('mkdir', {
-              'tree': uri,
-              'id': parent,
-              'name': name,
-            }))!;
-          });
-        } else if (entry is File) {
-          final rel = p.relative(entry.path, from: root);
-          final stat = await entry.stat();
-          final local = '${stat.modified.microsecondsSinceEpoch}:${stat.size}';
-          if (quick && _cache[rel]?.startsWith('$local|') == true) continue;
-          final remote = await lookup(name);
-          if (remote?['dir'] == true) {
+        final path = p.join(dir.path, name);
+        final rel = p.relative(path, from: root);
+        final type = await FileSystemEntity.type(path, followLinks: false);
+        final missing = type == FileSystemEntityType.notFound;
+        final remote = children[name] as Map?;
+        if (type == FileSystemEntityType.directory ||
+            (missing && remote?['dir'] == true)) {
+          if (remote != null && remote['dir'] != true) {
             conflicts++;
             continue;
           }
-          if (remote != null &&
-              _cache[rel] == '$local|${remote['id']}|${remote['stamp']}') {
+          // A removed local folder must not reappear from its backup.
+          if (missing && _cache.keys.any((key) => key.startsWith('$rel/'))) {
             continue;
           }
-          if (remote != null &&
-              _cache[rel]?.endsWith('|${remote['id']}|${remote['stamp']}') !=
-                  true) {
-            conflicts++;
-            continue;
-          }
-          await channel.invokeMethod('write', {
-            'tree': uri,
-            'id': remote?['id'] ?? parent,
-            'name': remote == null ? name : null,
-            'file': entry.path,
-          });
-          written[name] = local;
-          copied++;
+          final id =
+              remote?['id'] as String? ??
+              (await channel.invokeMethod<String>('mkdir', {
+                'tree': uri,
+                'id': parent,
+                'name': name,
+              }))!;
+          if (!seen.add(id) || seen.length > 10000) throw StateError('目录循环或过多');
+          await visit(Directory(path), id);
+          continue;
         }
+        if (parent == null || (!missing && type != FileSystemEntityType.file)) {
+          continue;
+        }
+        final previous = _cache[rel];
+        if (missing && previous != null) continue;
+        final local = await _stamp(path);
+        if (remote != null) {
+          final suffix = "|${remote['id']}|${remote['stamp']}";
+          if (previous == '$local$suffix') continue;
+          if (remote['dir'] == true) {
+            conflicts++;
+            continue;
+          }
+          if (missing || previous?.startsWith('$local|') == true) {
+            final temp = await Directory(root).createTemp('.sync-');
+            try {
+              final f = File(p.join(temp.path, 'data'));
+              await channel.invokeMethod('read', {
+                'tree': uri,
+                'id': remote['id'],
+                'file': f.path,
+              });
+              await relocateXml(f, rel, root);
+              if (await _stamp(path) != local) {
+                conflicts++;
+                continue;
+              }
+              await dir.create(recursive: true);
+              await f.rename(path);
+              pulled.add(rel);
+              _cache[rel] = '${await _stamp(path)}$suffix';
+            } finally {
+              await temp.delete(recursive: true);
+            }
+            continue;
+          }
+          if (previous?.endsWith(suffix) != true) {
+            conflicts++;
+            continue;
+          }
+        }
+        if (local == null) continue;
+        await channel.invokeMethod('write', {
+          'tree': uri,
+          'id': remote?['id'] ?? parent,
+          'name': remote == null ? name : null,
+          'file': path,
+        });
+        written[name] = local;
+        copied++;
       }
       if (written.isNotEmpty) {
         final updated = await _list(uri, parent);
@@ -258,20 +295,21 @@ class SharedFolder extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     try {
-      await visit(Directory(root), () async => null);
+      await visit(Directory(root), null);
     } finally {
-      if (_cache.isNotEmpty && copied > 0) {
+      if (_cache.isNotEmpty && (copied > 0 || pulled.isNotEmpty)) {
         final temp = await File('$root/.share-state.tmp').writeAsString(
           jsonEncode({'tree': uri, 'files': _cache}),
           flush: true,
         );
         await temp.rename('$root/.share-state');
       }
+      if (pulled.isNotEmpty) await onPull?.call(pulled);
     }
-    if (quick && copied == 0 && conflicts == 0) return;
+    if (quick && pulled.isEmpty && copied == 0 && conflicts == 0) return;
     last = DateTime.now();
     await prefs.setInt('share.last', last!.millisecondsSinceEpoch);
-    status = '已复制 $copied 个文件，跳过 $conflicts 个外部同名或已修改文件';
+    status = '已上传 $copied 个文件，下载 ${pulled.length} 个文件，跳过 $conflicts 个冲突';
   });
 
   Future<void> restore(

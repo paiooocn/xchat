@@ -71,6 +71,33 @@ void main() {
   }
 
   test(
+    'pull changes and additions without resurrecting local deletions',
+    () async {
+      final file = await local('projects/p/a.txt', 'initial');
+      await service.select();
+      await service.sync();
+      files['/projects/p/a.txt'] = 'edited';
+      dirs['/projects/p']!['a.txt']['stamp'] = 'changed';
+      files['/projects/p/b.txt'] = 'new';
+      dirs['/projects/p']!['b.txt'] = {
+        'id': '/projects/p/b.txt',
+        'dir': false,
+        'stamp': 'new',
+      };
+      await service.sync(quick: true);
+      expect(await file.readAsString(), 'edited');
+      expect(await File('${file.parent.path}/b.txt').readAsString(), 'new');
+      await file.delete();
+      await service.sync();
+      expect(await file.exists(), isFalse);
+      await file.parent.delete(recursive: true);
+      await service.sync(quick: true);
+      expect(await file.parent.exists(), isFalse);
+      expect(writes, 1);
+    },
+  );
+
+  test(
     'only selected data leaves private storage, no link traversal',
     () async {
       await service.select();
@@ -160,7 +187,7 @@ void main() {
       expect(service.groups, isNot(contains('skills')));
       revoked = true;
       await service.sync(quick: true);
-      expect(service.status, isEmpty);
+      expect(service.status, contains('未完成'));
       revoked = false;
       await f.writeAsString('updated');
       await service.sync();

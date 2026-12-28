@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/shared_folder.dart';
 import '../../state/app_state.dart';
+import 'private_projects_page.dart';
 
 class SharedFolderSettings extends StatelessWidget {
   const SharedFolderSettings({super.key});
@@ -89,6 +90,17 @@ class SharedFolderSettings extends StatelessWidget {
                   ),
               ],
             ),
+            OutlinedButton(
+              onPressed: enabled
+                  ? () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const PrivateProjectsPage(),
+                      ),
+                    )
+                  : null,
+              child: const Text('管理私有项目工作目录'),
+            ),
             const Text('同步与导入范围'),
             Wrap(
               spacing: 6,
@@ -103,11 +115,13 @@ class SharedFolderSettings extends StatelessWidget {
                   ),
               ],
             ),
-            const Text('副本可被其他应用读取。会话和工作文件可能含敏感内容。应用配置、扩展密钥、运行日志不导出。'),
+            const Text(
+              '共享端新增或修改的文件会写回本机，请仅选择可信目录。会话和工作文件可能含敏感内容。应用配置、扩展密钥、运行日志不导出。',
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('自动同步到共享目录'),
-              subtitle: const Text('前台每 30 秒检查本地变化，切换应用时也会尝试同步。不会同步删除。'),
+              title: const Text('自动双向同步'),
+              subtitle: const Text('前台每 30 秒检查两端变化，切换应用时也会尝试同步。不会同步删除。'),
               value: service.automatic,
               onChanged: (canSync || enabled && service.automatic)
                   ? service.setAuto
