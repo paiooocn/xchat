@@ -208,7 +208,7 @@ class InputAreaState extends State<InputArea> {
   }
 
   /// Stages files from outside the card — the system picker, or a drop on the
-  /// main area. Classification (image / text / refused) lives in
+  /// main area. Classification (image / file / refused) lives in
   /// [collectAttachments], so every entry point behaves the same.
   Future<void> stagePaths(Iterable<String> paths) async {
     final list = paths

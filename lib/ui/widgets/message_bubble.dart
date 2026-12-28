@@ -194,9 +194,7 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  /// A dropped non-image file: text goes to the model inline, anything else is
-  /// only referenced, so in both cases there is nothing to preview — just the
-  /// name.
+  /// Non-image files are referenced by path.
   Widget _textChip(ThemeData theme, MessageAttachment file) =>
       Tooltip(
         message: file.isText ? '文本附件：${file.name}' : '文件附件：${file.name}',

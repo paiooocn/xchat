@@ -115,17 +115,24 @@ class SessionXml {
           if (message.premark?.trim().isNotEmpty ?? false) {
             out.leaf('premark', message.premark!.trim());
           }
-          if (message.hasAttachments) {
-            out.open('attachments');
-            for (final file in message.attachments) {
-              // The path is machine-readable, never prose: plain text, not CDATA.
-              out.leafText('attachment', file.path ?? '', _attrs({
-                'kind': file.kind.name,
-                'mime': file.mimeType,
+          for (final images in const [true, false]) {
+            final entries = message.attachments.where(
+              (file) => (file.kind == AttachmentKind.image) == images,
+            );
+            if (entries.isEmpty) continue;
+            final group = images ? 'attachments' : 'files';
+            out.open(group);
+            for (final file in entries) {
+              final path = file.path ?? '';
+              final relative = p.isAbsolute(path) && p.isWithin(session.sandbox, path)
+                  ? p.relative(path, from: session.sandbox)
+                  : path;
+              out.leafText(images ? 'attachment' : 'file', relative, _attrs({
+                if (images) 'mime': file.mimeType,
                 'name': file.name,
               }));
             }
-            out.close('attachments');
+            out.close(group);
           }
           out.leaf('content', message.content);
           out.close('user');
@@ -295,24 +302,42 @@ class SessionXml {
     return session;
   }
 
-  /// Reads `<attachments>` and resolves each path against the session sandbox.
+  /// Old XML mixed images, text and opaque files in `<attachments>`.
   static List<MessageAttachment> _decodeAttachments(XmlElement user, String sandbox) {
-    final container = user.getElement('attachments');
-    if (container == null) return <MessageAttachment>[];
     final out = <MessageAttachment>[];
-    for (final element in container.findElements('attachment')) {
-      final relative = element.innerText.trim();
-      if (relative.isEmpty) continue;
-      out.add(MessageAttachment(
-        kind: element.getAttribute('kind') == 'text'
-            ? AttachmentKind.text
-            : AttachmentKind.image,
-        mimeType: element.getAttribute('mime') ?? 'image/png',
-        name: element.getAttribute('name') ?? '',
-        path: p.isAbsolute(relative) ? relative : p.join(sandbox, relative),
-      ));
+    for (final group in user.childElements) {
+      final images = group.name.local == 'attachments';
+      if (!images && group.name.local != 'files') continue;
+      for (final element in group.findElements(images ? 'attachment' : 'file')) {
+        final attachment = decodeAttachment(element, sandbox);
+        if (attachment != null) out.add(attachment);
+      }
     }
     return out;
+  }
+
+  /// Shared by ordinary reads and the on-open migration.
+  static MessageAttachment? decodeAttachment(XmlElement element, String sandbox) {
+    final relative = element.innerText.trim();
+    if (relative.isEmpty) return null;
+    final path = p.isAbsolute(relative) ? relative : p.join(sandbox, relative);
+    final name = element.getAttribute('name') ?? p.basename(path);
+    final mime = element.getAttribute('mime');
+    final kind = element.getAttribute('kind');
+    final extension = p.extension(path).toLowerCase();
+    final inferred = mimeForExtension(extension);
+    // A buggy reader could re-save a PDF as kind="image", even with a
+    // default image MIME. The on-disk extension survives both mistakes.
+    if (element.name.local == 'file' || kind == 'file' || kind == 'text' ||
+        (mime != null && !mime.startsWith('image/')) ||
+        (extension.isNotEmpty && inferred == null)) {
+      return MessageAttachment.file(path, name: name);
+    }
+    return MessageAttachment(
+      mimeType: mime ?? inferred ?? 'image/png',
+      name: name,
+      path: path,
+    );
   }
 
   static SessionMessage _decodeAssistant(XmlElement element) {

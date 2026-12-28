@@ -111,11 +111,7 @@ const kMaxAttachmentBytesCap = 64 * 1024 * 1024;
 
 /// Default per-file cap for **non-image** attachments: 25 MB.
 ///
-/// These never ride base64-inline in the request: readable text is inlined (and
-/// truncated by the text budget), everything else is copied into the session
-/// sandbox and merely *referenced* by path for the tools to read. So this is a
-/// disk/patience guard, not a transport one — hence a much higher ceiling than
-/// the image cap.
+/// The model receives only a path. This cap limits disk usage during import.
 const kDefaultMaxFileAttachmentBytes = 25 * 1024 * 1024;
 
 /// Sanity ceiling for the non-image cap (512 MB).

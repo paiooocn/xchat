@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:llm_api/llm_api.dart' as llm;
 import 'package:path/path.dart' as p;
@@ -238,38 +237,16 @@ Future<List<llm.ContentPart>> _attachmentParts(
   return parts;
 }
 
-/// One attachment → one part.
-///
-/// Images ride as `image_url` (base64); text files are **inlined verbatim**
-/// inside a `<file name="…">` wrapper so a plain chat session — one with no
-/// tools at all — can still read what the user dropped. The wrapper keeps the
-/// boundary unambiguous when several files (or a file plus a prompt) share the
-/// same turn.
-///
-/// An opaque [AttachmentKind.file] is **not** inlined: the turn only names the
-/// sandbox-relative path and asks the model to open it with a tool. That is what
-/// makes "any file type" safe — a 20 MB PDF or a zip never enters the prompt.
+/// Legacy text attachments follow the same path-only policy as new files.
 Future<llm.ContentPart> _attachmentPart(
   MessageAttachment file, {
   required String sandbox,
 }) async {
-  if (file.isOpaqueFile) {
+  if (file.kind != AttachmentKind.image) {
     final path = file.path;
     if (path == null) return llm.TextPart('[${file.name}: 文件已丢失]');
-    final where = p.isWithin(p.normalize(sandbox), p.normalize(path))
-        ? p.relative(path, from: sandbox)
-        : path;
-    final size = await _fileSize(path);
-    return llm.TextPart(
-      '[附件文件] ${file.name}${size == null ? '' : '（$size）'}'
-      '：已放在 `$where`。需要内容时请用 read_file 等工具读取（读取大文件请分段），'
-      '无法用文本工具解析的格式可用 shell / python 处理。',
-    );
-  }
-  if (file.isText) {
-    final body = await file.readText();
-    if (body == null) return llm.TextPart('[${file.name}: 文件已丢失]');
-    return llm.TextPart('<file name="${file.name}">\n$body\n</file>');
+    final where = p.isWithin(sandbox, path) ? p.relative(path, from: sandbox) : path;
+    return llm.TextPart('[文件路径] $where');
   }
   final bytes = await file.readBytes();
   if (bytes == null) return llm.TextPart('[${file.name}: 文件已丢失]');
@@ -277,19 +254,6 @@ Future<llm.ContentPart> _attachmentPart(
     base64Encode(bytes),
     mimeType: file.mimeType,
   );
-}
-
-Future<String?> _fileSize(String path) async {
-  try {
-    final length = await File(path).length();
-    if (length >= 1024 * 1024) {
-      return '${(length / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    if (length >= 1024) return '${(length / 1024).toStringAsFixed(0)} KB';
-    return '$length 字节';
-  } catch (_) {
-    return null;
-  }
 }
 
 /// Whether the session's thinking config requires echoing reasoning back.

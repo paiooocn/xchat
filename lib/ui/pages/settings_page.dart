@@ -257,9 +257,8 @@ class _SettingsPageState extends State<SettingsPage> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(
               labelText: '单个非图片文件体积上限（MB，0=不限制）',
-              helperText: '拖入/选择的文件（任何类型）按此上限筛选：可读文本与 '
-                  'Word/Excel/PPT 抽成文本内联，其余文件保存到会话目录、'
-                  '由 Agent 用工具读取',
+              helperText: '非图片文件仅向模型提供路径。沙箱内文件直接引用，'
+                  '沙箱外文件复制到 externals/，同名时自动加序号。',
               helperMaxLines: 3,
             ),
           ),

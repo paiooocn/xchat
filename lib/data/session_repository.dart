@@ -2,6 +2,7 @@ import 'dart:io';
 
 import '../core/app_paths.dart';
 import '../models/session.dart';
+import 'attachment_migration.dart';
 import 'index_repository.dart';
 import 'xml/session_xml.dart';
 
@@ -36,6 +37,18 @@ class SessionRepository {
 
   /// Reads a session by id from the default sandbox.
   Future<Session> read(String id) => readPath(paths.sessionFile(id));
+
+  // Serialize repairs, including two sessions sharing a workspace.
+  Future<void> _repairs = Future.value();
+
+  /// Only interactive opens may migrate files. Sync and indexing stay read-only.
+  Future<Session> open(String id) {
+    final result = _repairs.then((_) => openAndRepairSession(
+      File(paths.sessionFile(id)),
+    ));
+    _repairs = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
 
   Future<Session> readPath(String path) async {
     final file = File(path);

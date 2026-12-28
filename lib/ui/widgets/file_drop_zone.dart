@@ -99,8 +99,7 @@ class _DropOverlay extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '图片直接发给模型；文本与 Word/Excel/PPT 按原文内联；'
-            '其他文件保存到会话目录，交给工具读取',
+            '图片直接发给模型，其他文件仅提供路径。沙箱外的非图片文件会复制到 externals/。',
             textAlign: TextAlign.center,
             style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
           ),

@@ -35,6 +35,30 @@ void main() {
   });
 
   group('SessionXml attachments', () {
+    test('keeps PDF files out of the image path after reload', () {
+      final session = Session(
+        id: 's1',
+        sandbox: '/tmp/xchat/sessions',
+        createdAt: DateTime.utc(2025, 1, 15),
+        updatedAt: DateTime.utc(2025, 1, 15),
+        params: SessionParams(),
+        messages: [
+          SessionMessage(
+            role: MessageRole.user,
+            id: 'm1',
+            content: '读取附件',
+            attachments: [MessageAttachment.file('attachments/hpfcicmtyy778-1.pdf')],
+          ),
+        ],
+      );
+      final decoded = SessionXml.decode(
+        SessionXml.encode(session),
+        filePath: '/tmp/xchat/sessions/s1.xml',
+      );
+      final user = decoded.messages.firstWhere((m) => m.role == MessageRole.user);
+      expect(user.attachments.single.kind, AttachmentKind.file);
+    });
+
     test('round-trips image attachments', () {
       final session = Session(
         id: 's1',

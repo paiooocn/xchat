@@ -5,28 +5,16 @@ import 'package:path/path.dart' as p;
 
 import '../core/json_utils.dart';
 
-/// What the payload of an attachment is, which decides how it goes out:
-///
-/// - [image] → an `image_url` part (base64, the only thing every vision model
-///   accepts);
-/// - [text] → a `text` part inlined into the user turn, so even a session with
-///   tools disabled can still "read the file";
-/// - [file] → nothing is inlined: the file is copied into the session sandbox
-///   and the turn only carries its path, so `read_file` / `shell` can open
-///   whatever it is (PDF, archive, video …).
+/// Only images are inlined. Both file and legacy text entries carry paths.
 enum AttachmentKind { image, text, file }
 
-/// Upper bound for the inlined text itself (characters, not bytes) — the token
-/// guard on the `text` path. Longer payloads are truncated with a marker.
+/// Character limit for text previews.
 const int kMaxTextAttachmentChars = 200 * 1000;
 
 /// A file (or an inline image blob) sent along with a user message.
 ///
-/// Binary payloads live on disk next to the session — inside the session
-/// sandbox under `attachments/` — so the session XML stays small and
-/// hand-editable; only the relative path is serialized. A session that has
-/// been copied elsewhere without its attachment folder degrades to a
-/// missing-file marker rather than a corrupt document.
+/// Imported images live in attachments/, other imports in externals/.
+/// Existing sandbox files stay in place.
 class MessageAttachment {
   MessageAttachment({
     required this.mimeType,
@@ -52,7 +40,7 @@ class MessageAttachment {
     );
   }
 
-  /// Builds a text attachment (source file on disk, read at send time).
+  /// Legacy text reference.
   static MessageAttachment text(String filePath, {String? name}) {
     return MessageAttachment(
       kind: AttachmentKind.text,
@@ -76,7 +64,7 @@ class MessageAttachment {
   /// `image/png`, `text/plain`, …
   final String mimeType;
 
-  /// Whether the payload is an image or inlined text.
+  /// Determines whether to send image data or a file path.
   final AttachmentKind kind;
 
   /// Original file name, shown in the UI.

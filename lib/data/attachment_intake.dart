@@ -1,29 +1,10 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
 import '../models/message_attachment.dart';
-import 'office_text.dart';
 
-/// Stages files for the next send, from either the system picker or a drop.
-///
-/// **No type is refused.** One entry point for both paths keeps the rules in a
-/// single place; the only thing that decides whether a file is accepted is its
-/// size against the matching cap:
-///
-/// - images → [AttachmentKind.image], cap `maxImageBytes`
-///   (`AppConfig.maxAttachmentBytes`, they ride base64-inline in the request);
-/// - anything else → cap `maxFileBytes` (`AppConfig.maxFileAttachmentBytes`,
-///   they stay on disk), then classified by content:
-///   - `.docx` / `.xlsx` / `.pptx` → extracted text ([AttachmentKind.text]);
-///   - looks like text → [AttachmentKind.text] (inlined, truncated to
-///     [kMaxTextAttachmentChars]);
-///   - anything else → [AttachmentKind.file] (copied to the sandbox, the model
-///     only gets its path and can open it with the tools).
-///
-/// Directories and unreadable paths are still refused — there is nothing to
-/// stage for them.
+/// Picker and drop share size limits. Only supported images travel inline.
 class AttachmentIntake {
   AttachmentIntake({
     required this.staged,
@@ -92,18 +73,7 @@ Future<AttachmentIntake> collectAttachments(
         oversized.add(name);
         continue;
       }
-      if (isOfficeExtension(extensionOf(path))) {
-        final text = await extractOfficeText(path);
-        staged.add(text == null
-            ? MessageAttachment.file(path, name: name)
-            : await _stageExtractedText(text, name));
-        continue;
-      }
-      if (await _looksLikeText(path)) {
-        staged.add(MessageAttachment.text(path, name: name));
-      } else {
-        staged.add(MessageAttachment.file(path, name: name));
-      }
+      staged.add(MessageAttachment.file(path, name: name));
     } catch (_) {
       unsupported.add(name);
     }
@@ -115,43 +85,4 @@ Future<AttachmentIntake> collectAttachments(
     maxImageBytes: maxImageBytes,
     maxFileBytes: maxFileBytes,
   );
-}
-
-/// Writes extracted document text to a scratch file and stages it under the
-/// original file name.
-///
-/// The text has to live *somewhere* the attachment can point at — the message
-/// only stores a path — and the scratch file is exactly what the send path then
-/// copies into `<sandbox>/attachments/` under a `.txt` name, so the session
-/// keeps the readable form rather than the original binary.
-Future<MessageAttachment> _stageExtractedText(String text, String name) async {
-  final dir = await Directory.systemTemp.createTemp('xchat_doc_');
-  final base = p.basenameWithoutExtension(name);
-  final file = File(p.join(dir.path, '$base.txt'));
-  await file.writeAsString(text, flush: true);
-  return MessageAttachment.text(file.path, name: name);
-}
-
-/// Heuristic "is this a text file": no NUL byte in the first block and mostly
-/// valid UTF-8. Extension lists go stale (a new language appears every week) and
-/// miss extension-less files (Makefile, .env), so the content decides.
-Future<bool> _looksLikeText(String path) async {
-  final handle = await File(path).open();
-  try {
-    final head = await handle.read(8192);
-    if (head.isEmpty) return true;
-    if (head.contains(0)) return false;
-    final decoded = utf8.decode(head, allowMalformed: true);
-    // A truncated multi-byte char at the block boundary yields one replacement
-    // character; anything more means it is not UTF-8 text.
-    final broken = '\uFFFD'.allMatches(decoded).length;
-    if (broken > 1) return false;
-    // Reject the classic "binary that happens to decode" case.
-    final control = decoded.runes
-        .where((r) => r < 0x20 && r != 0x09 && r != 0x0A && r != 0x0D)
-        .length;
-    return control * 100 <= decoded.length;
-  } finally {
-    await handle.close();
-  }
 }

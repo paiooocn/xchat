@@ -840,7 +840,7 @@ class AppState extends ChangeNotifier {
   /// external edits (or a stale list entry) are reflected.
   Future<void> reloadSession(String id) async {
     try {
-      final fresh = await sessionRepository.read(id);
+      final fresh = await sessionRepository.open(id);
       _sessionCache[id] = fresh;
       final index = sessions.indexWhere((s) => s.id == id);
       if (index >= 0) {
