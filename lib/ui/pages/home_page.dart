@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/node_runtime.dart';
 import '../../agent/tools/builtin_tools.dart';
 import '../../core/app_activity.dart';
 import '../../core/app_brand.dart';
@@ -50,6 +51,7 @@ import '../widgets/thinking_block.dart';
 import '../widgets/tool_call_block.dart';
 import '../widgets/note_list.dart';
 import 'notes_panel.dart';
+import 'node_runtime_page.dart';
 import 'pip_packages_page.dart';
 import '../widgets/usage_badge.dart';
 import '../theme/app_fonts.dart';
@@ -1002,6 +1004,11 @@ class _HomePageState extends State<HomePage> {
                 label: '扩展应用',
               ),
             ),
+            if (NodeRuntime.target != null)
+              PopupMenuItem(
+                value: 'node',
+                child: _MoreMenuItem(icon: Icons.terminal, label: 'Node.js 工具'),
+              ),
             PopupMenuItem(
               value: 'pip',
               child: _MoreMenuItem(
@@ -1101,6 +1108,8 @@ class _HomePageState extends State<HomePage> {
         Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const ExtensionsPage()),
         );
+      case 'node':
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NodeRuntimePage()));
       case 'pip':
         Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const PipPackagesPage()),

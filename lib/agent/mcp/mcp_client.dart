@@ -17,6 +17,7 @@ import 'dart:io' as io;
 
 import 'package:mcp_dart/mcp_dart.dart' as mcp;
 
+import '../../core/node_runtime.dart';
 import '../../core/app_brand.dart';
 import '../../core/app_version.dart';
 import '../../core/json_utils.dart';
@@ -93,6 +94,11 @@ Future<McpSession> openStdioSession({
   String? workingDirectory,
   Duration requestTimeout = const Duration(seconds: 60),
 }) async {
+  final node = NodeRuntime.active;
+  if (node != null) {
+    (executable, arguments) = node.resolve(executable, arguments);
+    environment = node.environment(environment);
+  }
   final transport = mcp.StdioClientTransport(
     mcp.StdioServerParameters(
       command: executable,

@@ -93,7 +93,12 @@ Uint8List _pack(String dir, String id) {
   return result;
 }
 
-void _unpack(Uint8List bytes, String destination) {
+void unpackSkillRepository(Uint8List bytes, String destination) =>
+    _unpack(bytes, destination, repository: true);
+
+void _unpack(Uint8List bytes, String destination, {bool repository = false}) {
+  _checkBudget(0, bytes.length);
+  final links = <String>{};
   // Bound the archive before decoding any entry, including symlink payloads.
   var total = 0;
   final seen = <String>{};
@@ -104,8 +109,9 @@ void _unpack(Uint8List bytes, String destination) {
   )) {
     final name = _safePath(h.filename);
     if (!seen.add(name.toLowerCase())) throw const FormatException('技能包存在重复路径');
-    if ((h.externalFileAttributes >> 16) & 0xf000 == 0xa000 ||
-        h.generalPurposeBitFlag & 1 != 0) {
+    final link = (h.externalFileAttributes >> 16) & 0xf000 == 0xa000;
+    if (link) links.add(name);
+    if ((link && !repository) || h.generalPurposeBitFlag & 1 != 0) {
       throw const FormatException('不支持符号链接或加密文件');
     }
     total += h.uncompressedSize;
@@ -118,15 +124,19 @@ void _unpack(Uint8List bytes, String destination) {
   final manifests = entries
       .where((e) => e.isFile && p.posix.basename(e.name) == 'SKILL.md')
       .toList();
-  if (manifests.length != 1 || manifests.single.name.split('/').length > 2) {
+  if (!repository &&
+      (manifests.length != 1 || manifests.single.name.split('/').length > 2)) {
     throw const FormatException('请导入仅包含一个技能的 ZIP，SKILL.md 应位于根目录或一层子目录');
   }
-  final prefix = manifests.single.name.substring(
-    0,
-    manifests.single.name.length - 'SKILL.md'.length,
-  );
+  final prefix = repository
+      ? ''
+      : manifests.single.name.substring(
+          0,
+          manifests.single.name.length - 'SKILL.md'.length,
+        );
   for (final entry in entries) {
     final name = _safePath(entry.name);
+    if (repository && (links.contains(name) || entry.isSymbolicLink)) continue;
     if (entry.isSymbolicLink) throw const FormatException('不支持符号链接');
     if (name == '.DS_Store' || (entry.isDirectory && '$name/' == prefix)) {
       continue;
@@ -138,7 +148,8 @@ void _unpack(Uint8List bytes, String destination) {
     if (entry.isDirectory) {
       Directory(target).createSync(recursive: true);
     } else {
-      if (relative == 'SKILL.md' && entry.size > 1024 * 1024) {
+      if (p.posix.basename(relative) == 'SKILL.md' &&
+          entry.size > 1024 * 1024) {
         throw const FormatException('技能文件超过 1 MiB');
       }
       final file = File(target);

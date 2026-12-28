@@ -4,13 +4,7 @@ import '../models/provider_config.dart';
 import 'llm_factory.dart';
 
 /// 预置场景类别（模板向导一键生成系统提示词）。
-const List<String> kPromptCategories = <String>[
-  '商业',
-  '办公',
-  '生活',
-  '编程',
-  '旅游',
-];
+const List<String> kPromptCategories = <String>['商业', '办公', '生活', '编程', '旅游'];
 
 /// Streams a freshly-generated system prompt for [category]/[requirement].
 /// Partial text is reported via [onProgress]; the final value is unwrapped.
@@ -120,3 +114,20 @@ String _unwrap(String raw) {
   text = text.replaceFirst(RegExp(r'^系统提示词[:：]\s*'), '');
   return text.trim();
 }
+
+Future<String> generateSkill({
+  required ProviderConfig provider,
+  required String model,
+  required String request,
+  String? draft,
+}) => _stream(
+  provider: provider,
+  model: model,
+  messages: [
+    llm.ChatMessage.system(
+      '按用户需求编写或修改独立的 SKILL.md，只返回完整 Markdown。开头是两行 --- 包围的 YAML，包含 name（英文小写字母或数字，用短横线分词，最多64字符）和 description（双引号包围，说明能力与触发条件，最多1024字符）。正文给出可操作的步骤、约束和输出格式，不引用未提供的资源。',
+    ),
+    if (draft != null) llm.ChatMessage.user('现有草稿：\n$draft'),
+    llm.ChatMessage.user(request),
+  ],
+);

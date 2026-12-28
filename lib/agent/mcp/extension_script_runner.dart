@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../../core/node_runtime.dart';
 import '../../core/python_runtime.dart';
 import '../../models/extension_script.dart';
 
@@ -80,7 +81,7 @@ Future<ExtensionScriptRun> runExtensionScript({
         python.executable,
         <String>[path],
         workingDirectory: workingDirectory,
-        environment: environment,
+        environment: NodeRuntime.active?.environment(environment) ?? environment,
       );
     } on ProcessException catch (error) {
       return ExtensionScriptRun(

@@ -6,6 +6,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:llm_api/llm_api.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/node_runtime.dart';
 import '../../data/project_files.dart';
 import '../../core/app_paths.dart';
 import '../../core/python_runtime.dart';
@@ -1142,6 +1143,12 @@ class _ShellTool extends LlmTool {
           launchCommand = '$prefix$launchCommand';
         }
       }
+    }
+    final node = NodeRuntime.active;
+    if (node != null) {
+      childEnv = node.environment(childEnv ?? {});
+      final prefix = _pythonPathPrefix(resolved.executable, [node.bin]);
+      if (prefix != null) launchCommand = '$prefix$launchCommand';
     }
     if (pythonHint != null && pythonHint.isEmpty) pythonHint = null;
 

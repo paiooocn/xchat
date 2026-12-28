@@ -239,7 +239,7 @@ Documents/XChat/                  # 数据根（AppPaths）
   列出所有挂起请求（会话标题/工具/参数/原因），允许/拒绝；会话停止或删除时批量丢弃。
 - 审批弹窗展示「为何要审批」（如 shell 命中哪级名单），可附带一键将命令加入名单放宽。
 
-### 4.4 附件链路（图片 / 文本 / 任意文件）
+### 4.4 附件链路（图片 / 文件路径）
 
 - **入口**：输入区「附件」按钮（任意类型）、把文件从文件管理器**拖到对话主区**
   （`FileDropZone` + `desktop_drop`），两者共用 `lib/data/attachment_intake.dart`
@@ -247,13 +247,15 @@ Documents/XChat/                  # 数据根（AppPaths）
 - **两类体积上限**（设置页可改）：图片 `maxAttachmentBytes`（默认 5MB，硬顶 64MB，
   以 base64 内联进请求体）；非图片 `maxFileAttachmentBytes`（默认 25MB，硬顶 512MB，
   只落盘不内联）。0 = 不限。
-- **分类**：图片 → `image`；`.docx/.xlsx/.pptx` 抽文本 → `text`；按内容判定像文本 →
-  `text`（内联，超过 `kMaxTextAttachmentChars` 截断）；其余**任意文件** → `file`
-  （复制进会话目录，出站只给沙箱相对路径，让 Agent 用 `read_file`/`shell` 读）。
-- 已在 `<sandbox>` 内的源文件**原地引用，不复制**（`AgentEngine._storeAttachments`）。
-- 落盘 `<sandbox>/attachments/<id>-<n>.<ext>`（复制而非引用，保证会话自包含）。
-- 出站编码：base64 内联 image_url，**紧跟一条只含图片的 user 消息**（role:tool 的
-  content 只能是字符串）；文本 part 放图片 part 之后。
+- 沙箱内文件直接引用。沙箱外图片复制到 `attachments/<id>-<n>.<ext>`，其他文件
+  复制到 `externals/`，保留原文件名，同名时依次使用 `报告 (1).pdf`、`报告 (2).pdf`。
+- 会话 XML 用 `<attachments><attachment>` 存图片引用，用 `<files><file>` 存文件引用。
+  打开旧会话时自动纠正误标的图片并将普通文件转为文件引用。
+  旧 `attachments/` 下的非图片文件复制至 `externals/`，优先恢复原名，提取文本保留真实后缀。
+  校验副本后写回 XML。仅在本地会话扫描未发现引用且内容仍一致时清理旧自动命名文件。
+  复制失败或文件缺失时保留路径，下次打开重试。同步、索引扫描不触发迁移。
+- 图片作为多模态输入发送。其他文件只发送沙箱相对路径，Agent 可按需调用工具读取。
+  未启用工具时，模型只能看到路径。附件导入保留 Office 原文件，资源预览仍可提取正文。
 - Agent 侧：工具结果中检测 `attach_image` / `read_file` 读图，二次校验后挂到该 tool 消息。
 
 ---

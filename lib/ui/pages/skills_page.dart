@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/node_runtime.dart';
 import '../../models/session.dart';
 import '../../models/session_message.dart';
 import '../../skills/skill_runtime.dart';
@@ -12,6 +13,8 @@ import '../../skills/skill_store.dart';
 import '../../skills/skill_zip.dart';
 import '../../state/app_state.dart';
 import '../../util/editor_launcher.dart';
+import 'node_runtime_page.dart';
+import 'skill_install_page.dart';
 
 void _notify(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -188,6 +191,11 @@ class _SkillsPageState extends State<SkillsPage> {
   Future<void> _action(String action, [String? id]) async {
     try {
       switch (action) {
+        case 'install':
+          await Navigator.push<void>(
+            context,
+            MaterialPageRoute(builder: (_) => SkillInstallPage(store: store)),
+          );
         case 'manage':
           await Navigator.push<void>(
             context,
@@ -337,6 +345,21 @@ class _SkillsPageState extends State<SkillsPage> {
       appBar: AppBar(
         title: Text(picking ? '会话技能' : '技能管理'),
         actions: [
+          if (!picking && NodeRuntime.target != null)
+            IconButton(
+              icon: const Icon(Icons.terminal),
+              tooltip: 'Node.js 工具',
+              onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => const NodeRuntimePage()),
+              ),
+            ),
+          if (!picking)
+            TextButton.icon(
+              onPressed: () => _action('install'),
+              icon: const Icon(Icons.chat_outlined),
+              label: const Text('对话安装'),
+            ),
           IconButton(
             onPressed: _refresh,
             icon: const Icon(Icons.refresh),
