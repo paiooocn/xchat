@@ -133,10 +133,15 @@ Future<List<llm.ChatMessage>> buildChatMessages(
         if (message.hasAttachments) pendingToolImages.add(message);
       case MessageRole.assistant:
         await flushToolImages();
-        for (final call in message.toolCalls.where((c) => c.name == 'load_skill')) {
+        for (final call in message.toolCalls.where(
+          (c) => c.name == 'load_skill' || c.name == 'skill_run_script',
+        )) {
           try {
             final args = jsonDecode(call.arguments);
-            if (args is! Map || !enabled.contains(args['name'])) hiddenCalls.add(call.id);
+            final key = call.name == 'load_skill' ? 'name' : 'skill';
+            if (args is! Map || !enabled.contains(args[key])) {
+              hiddenCalls.add(call.id);
+            }
           } on FormatException {
             hiddenCalls.add(call.id);
           }

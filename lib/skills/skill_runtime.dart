@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:llm_api/llm_api.dart' as llm;
 
 import 'skill_store.dart';
+import 'skill_security.dart';
 
 String skillNote(Iterable<SkillMetadata> enabled) {
   final skills = enabled.toList()..sort((a, b) => a.name.compareTo(b.name));
@@ -38,9 +39,12 @@ llm.FunctionTool skillTool(SkillStore store, Set<String> enabled) =>
           throw const FormatException('当前会话未启用该技能');
         }
         final resource = args['resource'] as String?;
+        final audit = await store.audit(name);
+        audit.requireSafe();
         final body = resource == null || resource == 'SKILL.md'
-            ? (await store.read(name)).body
-            : await store.text(name, resource);
+            ? SkillDefinition.parse(audit.files['SKILL.md']!).body
+            : audit.files[resource] ??
+                  (throw const FormatException('资源未通过扫描或不存在'));
         return '<skill name="$name">\n$body\n</skill>';
       },
     );

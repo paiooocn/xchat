@@ -58,6 +58,7 @@ class SkillDefinition {
 }
 
 class SkillCatalog {
+  final scripted = <String>{};
   final entries = <String, SkillMetadata>{};
   final errors = <String, String>{};
 }

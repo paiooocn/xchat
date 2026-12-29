@@ -10,6 +10,7 @@ import '../../models/session.dart';
 import '../../models/session_message.dart';
 import '../../skills/skill_runtime.dart';
 import '../../skills/skill_store.dart';
+import '../../skills/skill_security.dart';
 import '../../skills/skill_zip.dart';
 import '../../state/app_state.dart';
 import '../../util/editor_launcher.dart';
@@ -176,7 +177,7 @@ class _SkillsPageState extends State<SkillsPage> {
 
   Future<void> _refresh() async {
     try {
-      final data = await store.scan();
+      final data = await store.checkedCatalog();
       if (mounted) {
         setState(() {
           catalog = data;
@@ -191,6 +192,17 @@ class _SkillsPageState extends State<SkillsPage> {
   Future<void> _action(String action, [String? id]) async {
     try {
       switch (action) {
+        case 'audit':
+          final result = await store.audit(id!);
+          if (!mounted) return;
+          await showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text('安全扫描 · $id'),
+              content: SingleChildScrollView(child: SelectableText(result.report)),
+              actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('关闭'))],
+            ),
+          );
         case 'install':
           await Navigator.push<void>(
             context,
@@ -318,6 +330,7 @@ class _SkillsPageState extends State<SkillsPage> {
                 PopupMenuItem(value: 'export', child: Text('导出 ZIP')),
               ]
             : const [
+                PopupMenuItem(value: 'audit', child: Text('安全扫描')),
                 PopupMenuItem(value: 'edit', child: Text('查看 / 编辑')),
                 PopupMenuItem(value: 'export', child: Text('导出 ZIP')),
                 PopupMenuItem(value: 'open', child: Text('打开目录')),

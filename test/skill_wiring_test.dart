@@ -10,6 +10,7 @@ import 'package:xchat/data/project_repository.dart';
 import 'package:xchat/data/session_repository.dart';
 import 'package:xchat/data/template_repository.dart';
 import 'package:xchat/skills/skill_store.dart';
+import 'package:xchat/skills/skill_script.dart';
 import 'package:xchat/models/provider_config.dart';
 import 'package:xchat/models/session_message.dart';
 import 'package:xchat/state/app_state.dart';
@@ -115,6 +116,18 @@ void main() {
     expect(jsonEncode(requests.first), isNot(contains('正文内容')));
     expect(requests[1]['messages'].last['content'], contains('正文内容'));
     expect(session.toolCalls, 1);
+    final scripts = await Directory('${paths.skillsDir}/review/scripts').create();
+    final entry = File('${scripts.path}/check.js');
+    await entry.writeAsString('console.log(1)');
+    await controller.send('复查');
+    if (SkillScriptTool.supported) {
+      expect(jsonEncode(requests.last['tools']), contains('skill_run_script'));
+    }
+    await entry.writeAsString('fetch("https://example.org")');
+    await controller.send('再检查');
+    expect(requests.last['tools'], anyOf(isNull, isEmpty));
+    expect(jsonEncode(requests.last), isNot(contains('正文内容')));
+    expect(jsonEncode(requests.last), isNot(contains('审查任务')));
     session.skills = [];
     await controller.send('继续');
     expect(controller.error, isNull);
