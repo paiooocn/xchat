@@ -36,6 +36,7 @@ Widget markdownView(String data, {Color? codeBackground}) {
         selectable: true,
         config: MarkdownConfig(
           configs: [
+            const PConfig(textStyle: TextStyle(fontSize: 16, height: 1.7)),
             preConfig,
             // Inline `code` spans. markdown_widget's default background is a
             // light grey, which leaves dark-mode text (light) invisible.

@@ -80,6 +80,31 @@ Future<void> pumpUntilFound(
 }
 
 void main() {
+  testWidgets('首页底部按更新时间显示最近三条会话并支持打开', (tester) async {
+    tester.view.physicalSize = const Size(1280, 818);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final state = (await tester.runAsync(buildState))!;
+    await tester.runAsync(() async {
+      for (final name in ['春', '夏', '秋']) {
+        await state.createSession(title: name);
+      }
+    });
+    await pumpHome(tester, state);
+    await tester.pumpAndSettle();
+    final recent = find.byKey(const Key('welcome-recent'));
+    final entries = find.descendant(of: recent, matching: find.byType(InkWell));
+    expect(entries, findsNWidgets(3));
+    expect(tester.getBottomLeft(recent).dy, closeTo(794, 2));
+    final sorted = state.sessions.toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    for (var i = 0; i < 3; i++) {
+      expect(tester.widget<InkWell>(entries.at(i)).key, ValueKey('welcome-session-${sorted[i].id}'));
+    }
+    await tester.tap(entries.first);
+    await pumpUntilFound(tester, find.byType(SessionChatPanel));
+    expect(tester.widget<SessionChatPanel>(find.byType(SessionChatPanel)).sessionId, sorted.first.id);
+  });
+
   testWidgets('desktop: opening a project session shows its history', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -113,6 +138,8 @@ void main() {
     );
     expect(find.textContaining('本轮耗时'), findsOneWidget);
     // token 消耗显示栏：累计耗时（user 发送 → assistant 接收 = 90 秒）。
+    await tester.tap(find.byKey(const Key('session-usage')));
+    await tester.pumpAndSettle();
     expect(find.text('耗时 1 分 30 秒'), findsOneWidget);
   });
 

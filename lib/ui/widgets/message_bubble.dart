@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/app_brand.dart';
 import '../../models/message_attachment.dart';
 import '../../models/session_message.dart';
+import 'brand_mark.dart';
 import 'project_markdown.dart';
 import 'markdown_view.dart';
 import 'thinking_block.dart';
@@ -263,6 +265,15 @@ class MessageBubble extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (text.trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(children: [
+                  const BrandMark.solid(size: 24),
+                  const SizedBox(width: 8),
+                  Text(kAppBrandName, style: theme.textTheme.titleMedium),
+                ]),
+              ),
             if (message.hasReasoning)
               ThinkingBlock(text: message.reasoning ?? ''),
             if (message.hasToolCalls) ToolCallBlock(calls: message.toolCalls),
@@ -343,6 +354,70 @@ class MessageBubble extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 只折叠调用与成功结果一一对应的连续步骤。正文、失败及附件始终独立展示。
+List<List<SessionMessage>> chatRows(List<SessionMessage> history) {
+  final rows = <List<SessionMessage>>[];
+  List<SessionMessage>? sequence;
+  for (var i = 0; i < history.length; i++) {
+    final message = history[i];
+    final count = message.toolCalls.length;
+    if (message.role == MessageRole.assistant &&
+        !message.incomplete &&
+        !message.hasAttachments &&
+        (message.content ?? '').trim().isEmpty &&
+        count > 0 &&
+        i + count < history.length) {
+      final pending = message.toolCalls.map((call) => call.id).toSet();
+      final results = history.getRange(i + 1, i + count + 1);
+      if (!pending.contains('') && results.every((result) =>
+          result.role == MessageRole.tool &&
+          result.taskId == message.taskId &&
+          !result.hasAttachments &&
+          !result.incomplete &&
+          !result.isError &&
+          pending.remove(result.toolCallId))) {
+        if (sequence == null || sequence.first.taskId != message.taskId) {
+          sequence = [];
+          rows.add(sequence);
+        }
+        sequence..add(message)..addAll(results);
+        i += count;
+        continue;
+      }
+    }
+    sequence = null;
+    if (message.role != MessageRole.system) rows.add([message]);
+  }
+  return rows;
+}
+
+class ExecutionSummary extends StatelessWidget {
+  const ExecutionSummary({super.key, required this.messages, required this.bubble});
+  final Widget Function(SessionMessage) bubble;
+  final List<SessionMessage> messages;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final count = messages.where((m) => m.role == MessageRole.tool).length;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: ExpansionTile(
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+        collapsedBackgroundColor: theme.colorScheme.surfaceContainerLow,
+        collapsedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        leading: Icon(Icons.check_circle_outline, color: theme.colorScheme.primary, size: 18),
+        title: Text('已完成 $count 个步骤', style: theme.textTheme.labelLarge),
+        children: [
+          for (final message in messages) bubble(message),
+        ],
       ),
     );
   }

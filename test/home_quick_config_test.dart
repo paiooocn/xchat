@@ -207,7 +207,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('请选择 AI 专长'), findsOneWidget);
 
-    await tester.tap(find.text('新建会话'));
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('新建会话')));
     await tester.pumpAndSettle();
     expect(find.text('起点：空白会话，或从模板创建'), findsOneWidget);
   });

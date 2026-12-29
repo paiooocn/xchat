@@ -75,7 +75,7 @@ Future<void> main() async {
   runApp(
     ChangeNotifierProvider<AppState>.value(
       value: state,
-      child: const XChatApp(),
+      child: XChatApp(customFrame: _customFrame),
     ),
   );
 
@@ -86,6 +86,8 @@ Future<void> main() async {
   }
 }
 
+bool get _customFrame => Platform.isLinux || Platform.isWindows;
+
 Future<void> _showWindow(String value) async {
   await windowManager.ensureInitialized();
   final size = parseWindowSize(value) ?? (width: 1280, height: 720);
@@ -94,7 +96,7 @@ Future<void> _showWindow(String value) async {
     minimumSize: kMinimumWindowSize,
     center: true,
     title: kAppBrandName,
-    titleBarStyle: TitleBarStyle.normal,
+    titleBarStyle: _customFrame ? TitleBarStyle.hidden : TitleBarStyle.normal,
   );
   // Never await this before `runApp`: the callback fires only once the engine
   // is ready to show, which requires the widget tree to have been built.

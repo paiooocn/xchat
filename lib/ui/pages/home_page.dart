@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:llm_api/llm_api.dart' as llm;
@@ -20,6 +21,7 @@ import '../../models/project.dart';
 import '../../models/sidebar_filter.dart';
 import '../../models/note.dart';
 import '../../models/session.dart';
+import '../../models/session_template.dart';
 import '../../models/agent_mode.dart';
 import '../../models/message_attachment.dart';
 import '../../models/provider_config.dart';
@@ -75,7 +77,7 @@ import 'skills_page.dart';
 ///
 /// Material 3 的 `IconButton` 一旦拿到 `style`（`IconButton.filled` 也算）就会
 /// **忽略 `constraints`**，尺寸只能靠 style 的 minimum/maximumSize 钉住 —— 否则
-/// 回落成 48（compact 后 40）的命中区，288px 的侧栏顶行会溢出。
+/// 回落成 48（compact 后 40）的命中区，280px 的侧栏顶行会溢出。
 final ButtonStyle _brandRowIconStyle = IconButton.styleFrom(
   minimumSize: const Size(28, 28),
   maximumSize: const Size(28, 28),
@@ -92,72 +94,14 @@ String sessionDisplayTitle(
   Session session,
   AppState state, {
   String unnamed = '(未命名会话)',
+  bool breadcrumb = false,
 }) {
   final base = session.title.isNotEmpty ? session.title : unnamed;
   final projectId = session.projectId;
   if (projectId.isEmpty) return base;
   final name = state.projectById(projectId)?.name.trim() ?? '';
   if (name.isEmpty) return base;
-  return '$base - $name';
-}
-
-/// 批量归档的范围键：「全局会话」段 vs 某个项目组（各有一套独立的开关与选中集）。
-const String _batchGlobalScope = 'global';
-String _batchProjectScope(String projectId) => 'project:$projectId';
-
-/// 批量归档图标的三态颜色（需求明确要求用颜色区分状态 —— 固定色，
-/// 浅色/深色主题各取一套）：
-/// 灰 = 未开启；深蓝 = 开启、未选；深红 = 开启、已选 ≥1。
-Color _batchArchiveColor(
-  BuildContext context, {
-  required bool enabled,
-  required bool hasSelection,
-}) {
-  final theme = Theme.of(context);
-  if (!enabled) return theme.colorScheme.onSurfaceVariant;
-  final dark = theme.brightness == Brightness.dark;
-  if (hasSelection) {
-    return dark ? const Color(0xFFEF9A9A) : const Color(0xFFC62828);
-  }
-  return dark ? const Color(0xFF90CAF9) : const Color(0xFF1565C0);
-}
-
-/// 全局会话 / 项目组标题栏上的批量归档图标按钮（三态靠颜色区分）。
-class _BatchArchiveButton extends StatelessWidget {
-  const _BatchArchiveButton({
-    super.key,
-    required this.enabled,
-    required this.selectedCount,
-    required this.onPressed,
-  });
-
-  final bool enabled;
-  final int selectedCount;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      tooltip: !enabled
-          ? '批量归档'
-          : selectedCount > 0
-              ? '归档选中的 $selectedCount 个会话'
-              : '退出批量归档',
-      iconSize: 18,
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-      icon: Icon(
-        Icons.archive_outlined,
-        color: _batchArchiveColor(
-          context,
-          enabled: enabled,
-          hasSelection: selectedCount > 0,
-        ),
-      ),
-      onPressed: onPressed,
-    );
-  }
+  return breadcrumb ? '$name / $base' : '$base - $name';
 }
 
 class HomePage extends StatefulWidget {
@@ -199,6 +143,27 @@ class _HomePageState extends State<HomePage> {
   String? _selectedId;
 
   /// 当前工作区 Tab（会话 / 笔记）。
+  bool _collapsed = false;
+  bool _notesVisited = false;
+  final _searchFocus = FocusNode();
+  bool _searchOpen = false;
+
+  void _showSearch(bool open) {
+    setState(() {
+      _searchOpen = open;
+      if (open) {
+        _collapsed = false;
+      } else {
+        _searchController.clear();
+        _searchFocus.unfocus();
+      }
+    });
+    if (open) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _searchOpen) _searchFocus.requestFocus();
+      });
+    }
+  }
   _WorkspaceTab _tab = _WorkspaceTab.session;
 
   /// 窄屏是否停在「首页」（桌面版欢迎页）。仅窄屏生效：宽屏的欢迎页由
@@ -268,6 +233,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _approvalCenter.removeListener(_onApprovalsChanged);
+    _searchFocus.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -360,45 +326,44 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
-  /// 批量归档：已开启的组（[_batchGlobalScope] / [_batchProjectScope]）→ 选中会话 id。
-  /// 键存在 = 该组处于批量模式（空集合 = 开启但未选）。
-  final Map<String, Set<String>> _batchSelected = <String, Set<String>>{};
+  final _archiving = <String>{};
 
-  /// 点标题栏归档图标：未开启 → 开启；已开启且无选中 → 退出；
-  /// 已开启且有选中 → 归档选中的会话（清空选择并退出）。
-  Future<void> _onBatchArchivePressed(String scope) async {
-    final selected = _batchSelected[scope];
-    if (selected == null) {
-      setState(() => _batchSelected[scope] = <String>{});
-      return;
+  Future<void> _archiveSession(Session session) async {
+    final state = context.read<AppState>();
+    final id = session.id;
+    if (state.runningSessionIds.contains(id) || !_archiving.add(id)) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await state.setSessionArchived(id, true);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            '已归档「${session.title.isEmpty ? '未命名会话' : session.title}」',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          duration: const Duration(seconds: 6),
+          persist: false,
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () async {
+              try {
+                if (state.archivedSessions.any((item) => item.id == id)) {
+                  await state.setSessionArchived(id, false);
+                }
+              } catch (error) {
+                if (mounted) messenger.showSnackBar(SnackBar(content: Text('撤销归档失败：$error')));
+              }
+            },
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text('归档失败：$error')));
+    } finally {
+      _archiving.remove(id);
     }
-    if (selected.isEmpty) {
-      setState(() => _batchSelected.remove(scope));
-      return;
-    }
-    final running = context.read<AppState>().runningSessionIds;
-    final targets = selected.where((id) => !running.contains(id)).toList();
-    setState(() => _batchSelected.remove(scope));
-    if (targets.isEmpty) return;
-    await context.read<AppState>().setSessionsArchived(targets);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已归档 ${targets.length} 个会话')),
-    );
-  }
-
-  void _onBatchSelectToggle(String scope, String sessionId) {
-    final selected = _batchSelected[scope];
-    if (selected == null) return;
-    setState(() {
-      if (!selected.remove(sessionId)) selected.add(sessionId);
-    });
-  }
-
-  /// 离开会话工作区（切到笔记 Tab）时退出所有组的批量归档。
-  void _exitBatchArchive() {
-    if (_batchSelected.isEmpty) return;
-    _batchSelected.clear();
   }
 
   /// Re-reads the session index from disk (picks up sessions created,
@@ -441,7 +406,6 @@ class _HomePageState extends State<HomePage> {
   void _openNote(String id) {
     setState(() {
       _tab = _WorkspaceTab.note;
-      _exitBatchArchive();
       _selectedNoteId = id;
       _selectedExternalPath = null;
       _showHome = false;
@@ -471,7 +435,6 @@ class _HomePageState extends State<HomePage> {
     final target = state.externalFile ?? path;
     setState(() {
       _tab = _WorkspaceTab.note;
-      _exitBatchArchive();
       _selectedNoteId = null;
       _selectedExternalPath = target;
       _showHome = false;
@@ -531,7 +494,6 @@ class _HomePageState extends State<HomePage> {
     if (!mounted) return;
     setState(() {
       _tab = _WorkspaceTab.note;
-      _exitBatchArchive();
       _showHome = false;
     });
     final error = state.externalScan?.error;
@@ -578,7 +540,6 @@ class _HomePageState extends State<HomePage> {
           if (value == 1) _tab = _WorkspaceTab.session;
           if (value == 2) {
             _tab = _WorkspaceTab.note;
-            _exitBatchArchive();
           }
         }),
         destinations: const [
@@ -603,11 +564,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 打开创建向导；返回创建的会话（取消 = null）。窄屏首页可据此直接进聊天。
-  Future<Session?> _newSession(BuildContext context, {String? projectId}) async {
+  Future<Session?> _newSession(BuildContext context, {String? projectId, SessionTemplate? template}) async {
     final state = context.read<AppState>();
     final created = await Navigator.of(context).push<Session>(
       MaterialPageRoute(
-        builder: (_) => SessionWizardPage(initialProjectId: projectId),
+        builder: (_) => SessionWizardPage(initialProjectId: projectId, initialTemplate: template),
       ),
     );
     if (created != null && mounted) {
@@ -736,105 +697,157 @@ class _HomePageState extends State<HomePage> {
         final wide = constraints.maxWidth >= 820;
         final scheme = Theme.of(context).colorScheme;
 
-        return Scaffold(
-          // 窄屏：底部 Tab 是唯一的工作区切换入口（D9）。
-          bottomNavigationBar: wide ? null : _mobileTabBar(Theme.of(context)),
-          body: wide
-              ? Row(
-                  children: [
-                    SizedBox(
-                      width: AppTheme.sidebarWidth,
-                      child: _Sidebar(
-                        toolbarActions: _sidebarToolbar(context),
-                        titleMenu: _moreMenu(context),
-                        tab: _tab,
-                        onTabChanged: (tab) => setState(() {
-                          _tab = tab;
-                          if (tab == _WorkspaceTab.note) _exitBatchArchive();
-                        }),
-                        notes: state.notes,
-                        archivedNotes: state.archivedNotes,
-                        selectedNoteId: _selectedNoteId,
-                        onSelectNote: (id) => _openNote(id),
-                        onNewNote: () => _newNote(context),
-                        externalRoot: state.externalRoot,
-                        externalFiles: state.externalFiles,
-                        externalTruncated: state.externalScan?.truncated ?? false,
-                        externalError: state.externalScan?.error,
-                        externalFilePath: state.externalFile,
-                        selectedExternalPath: _selectedExternalPath,
-                        onOpenExternal: _openExternal,
-                        onCloseExternalFile: _closeExternalFile,
-                        onPickExternalFile: _pickExternalFile,
-                        onPickExternalDirectory: _pickExternalDirectory,
-                        onRefreshExternal: () =>
-                            context.read<AppState>().refreshExternalRoot(),
-                        onCloseExternalRoot: _closeExternalRoot,
-                        sessions: sessions,
-                        projects: projects,
-                        selectedId: _selectedId,
-                        runningIds: state.runningSessionIds,
-                        batchSelected: _batchSelected,
-                        onBatchArchivePressed: _onBatchArchivePressed,
-                        onBatchSelectToggle: _onBatchSelectToggle,
-                        tagFilter: _tagFilter,
-                        onTagToggle: _toggleTag,
-                        searchController: _searchController,
-                        onSearchChanged: () => setState(() {}),
-                        globalSessionsExpanded: _globalSessionsExpanded,
-                        onGlobalExpandedChanged: (expanded) {
-                          setState(() => _globalSessionsExpanded = expanded);
-                          _saveGlobalExpanded(expanded);
-                        },
-                        recentSessionCount: state.config.recentSessionCount,
-                        onRefreshSessions: _refreshSessions,
-                        onRefreshNotes: _refreshNotes,
-                        refreshingSessions: _refreshingSessions,
-                        onSelect: (id) => _openSession(context, id),
-                        onNewSession: (projectId) =>
-                            _newSession(context, projectId: projectId),
-                        onNewProject: () => _newProject(context),
-                        onEditProject: (p) => _editProject(context, p),
-                        onEditProjectTags: (p) => _editProjectTags(context, p),
-                        onGoHome: _goHome,
-                      ),
-                    ),
-                    VerticalDivider(width: 1, color: scheme.outlineVariant),
-                    Expanded(
-                      child: _tab == _WorkspaceTab.note
-                          ? NotesPanel(
-                              noteId: _selectedNoteId,
-                              externalPath: _selectedExternalPath,
-                            )
-                          : selected == null
-                              ? _WelcomeView(
-                              onNewSession: () => _newSession(context),
-                              onSend: (text, attachments,
-                                      {required _QuickStartConfig config,
-                                      required AgentMode mode,
-                                      String? projectPath}) =>
-                                  _startSession(
-                                text,
-                                attachments,
-                                config: config,
-                                mode: mode,
-                                projectPath: projectPath,
+        return CallbackShortcuts(
+          bindings: {
+            if (wide && _tab == _WorkspaceTab.session)
+              for (final shortcut in const [
+                SingleActivator(LogicalKeyboardKey.keyK, control: true),
+                SingleActivator(LogicalKeyboardKey.keyK, meta: true),
+              ])
+                shortcut: () => _showSearch(true),
+            if (_searchOpen && _tab == _WorkspaceTab.session)
+              const SingleActivator(LogicalKeyboardKey.escape): () => _showSearch(false),
+          },
+          child: Focus(
+            autofocus: wide,
+            canRequestFocus: wide,
+            child: Scaffold(
+              // 窄屏：底部 Tab 是唯一的工作区切换入口（D9）。
+              bottomNavigationBar: wide ? null : _mobileTabBar(Theme.of(context)),
+              body: wide
+                  ? Row(
+                      children: [
+                        SizedBox(
+                          child: _collapsed
+                              ? Align(
+                                  alignment: Alignment.topCenter,
+                                  child: IconButton(
+                                    tooltip: '展开侧边栏',
+                                    icon: const Icon(Icons.keyboard_double_arrow_right),
+                                    onPressed: () => setState(() => _collapsed = false),
+                                  ),
+                                )
+                              : null,
+                        ),
+                        ExcludeFocus(
+                          excluding: _collapsed,
+                          child: Offstage(
+                            offstage: _collapsed,
+                            child: SizedBox(
+                              width: AppTheme.sidebarWidth,
+                              child: _Sidebar(
+                                onTemplate: (template) => _newSession(context, template: template),
+                                toolbarActions: [
+                                  _approvalBadge(),
+                                  if (_tab == _WorkspaceTab.note) _templatesButton(context),
+                                ],
+                                onCollapse: () => setState(() => _collapsed = true),
+                                titleMenu: _moreMenu(context),
+                                tab: _tab,
+                                onTabChanged: (tab) => setState(() {
+                                  _tab = tab;
+                                  if (tab == _WorkspaceTab.note) _notesVisited = true;
+                                }),
+                                notes: state.notes,
+                                archivedNotes: state.archivedNotes,
+                                selectedNoteId: _selectedNoteId,
+                                onSelectNote: (id) => _openNote(id),
+                                onNewNote: () => _newNote(context),
+                                externalRoot: state.externalRoot,
+                                externalFiles: state.externalFiles,
+                                externalTruncated: state.externalScan?.truncated ?? false,
+                                externalError: state.externalScan?.error,
+                                externalFilePath: state.externalFile,
+                                selectedExternalPath: _selectedExternalPath,
+                                onOpenExternal: _openExternal,
+                                onCloseExternalFile: _closeExternalFile,
+                                onPickExternalFile: _pickExternalFile,
+                                onPickExternalDirectory: _pickExternalDirectory,
+                                onRefreshExternal: () =>
+                                    context.read<AppState>().refreshExternalRoot(),
+                                onCloseExternalRoot: _closeExternalRoot,
+                                sessions: sessions,
+                                projects: projects,
+                                selectedId: _selectedId,
+                                runningIds: state.runningSessionIds,
+                                onArchiveSession: _archiveSession,
+                                tagFilter: _tagFilter,
+                                onTagToggle: _toggleTag,
+                                searchFocus: _searchFocus,
+                                searchOpen: _searchOpen,
+                                onShowSearch: _showSearch,
+                                searchController: _searchController,
+                                onSearchChanged: () => setState(() {}),
+                                globalSessionsExpanded: _globalSessionsExpanded,
+                                onGlobalExpandedChanged: (expanded) {
+                                  setState(() => _globalSessionsExpanded = expanded);
+                                  _saveGlobalExpanded(expanded);
+                                },
+                                recentSessionCount: state.config.recentSessionCount,
+                                onRefreshSessions: _refreshSessions,
+                                onRefreshNotes: _refreshNotes,
+                                refreshingSessions: _refreshingSessions,
+                                onSelect: (id) => _openSession(context, id),
+                                onNewSession: (projectId) =>
+                                    _newSession(context, projectId: projectId),
+                                onNewProject: () => _newProject(context),
+                                onEditProject: (p) => _editProject(context, p),
+                                onEditProjectTags: (p) => _editProjectTags(context, p),
+                                onGoHome: _goHome,
                               ),
-                            )
-                          : _sessionArea(context, state, selected),
-                    ),
-                  ],
-                )
-              : _showHome
+                            ),
+                          ),
+                        ),
+                        VerticalDivider(width: 1, color: scheme.outlineVariant),
+                        Expanded(
+                          child: IndexedStack(
+                            index: _tab == _WorkspaceTab.note ? 1 : 0,
+                            sizing: StackFit.expand,
+                            children: [
+                              selected == null
+                                  ? _WelcomeView(
+                                      onRecent: (id) => _openSession(context, id),
+                                      onNewSession: () => _newSession(context),
+                                      onSend:
+                                          (
+                                            text,
+                                            attachments, {
+                                            required _QuickStartConfig config,
+                                            required AgentMode mode,
+                                            String? projectPath,
+                                          }) => _startSession(
+                                            text,
+                                            attachments,
+                                            config: config,
+                                            mode: mode,
+                                            projectPath: projectPath,
+                                          ),
+                                    )
+                                  : _sessionArea(context, state, selected),
+                              if (!_notesVisited &&
+                                  _tab != _WorkspaceTab.note &&
+                                  _selectedNoteId == null &&
+                                  _selectedExternalPath == null)
+                                const SizedBox.shrink()
+                              else
+                                NotesPanel(
+                                  noteId: _selectedNoteId,
+                                  externalPath: _selectedExternalPath,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    )
+                  : _showHome
                   ? _mobileHome()
                   : _Sidebar(
-                      toolbarActions: _sidebarToolbar(context),
+                      toolbarActions: [_approvalBadge(), _templatesButton(context)],
                       titleMenu: _moreMenu(context),
                       compact: true,
                       tab: _tab,
                       onTabChanged: (tab) => setState(() {
                         _tab = tab;
-                        if (tab == _WorkspaceTab.note) _exitBatchArchive();
                       }),
                       notes: state.notes,
                       archivedNotes: state.archivedNotes,
@@ -851,18 +864,18 @@ class _HomePageState extends State<HomePage> {
                       onCloseExternalFile: _closeExternalFile,
                       onPickExternalFile: _pickExternalFile,
                       onPickExternalDirectory: _pickExternalDirectory,
-                      onRefreshExternal: () =>
-                          context.read<AppState>().refreshExternalRoot(),
+                      onRefreshExternal: () => context.read<AppState>().refreshExternalRoot(),
                       onCloseExternalRoot: _closeExternalRoot,
                       sessions: sessions,
                       projects: projects,
                       selectedId: _selectedId,
                       runningIds: state.runningSessionIds,
-                      batchSelected: _batchSelected,
-                      onBatchArchivePressed: _onBatchArchivePressed,
-                      onBatchSelectToggle: _onBatchSelectToggle,
+                      onArchiveSession: _archiveSession,
                       tagFilter: _tagFilter,
                       onTagToggle: _toggleTag,
+                      searchFocus: _searchFocus,
+                      searchOpen: _searchOpen,
+                      onShowSearch: _showSearch,
                       searchController: _searchController,
                       onSearchChanged: () => setState(() {}),
                       globalSessionsExpanded: _globalSessionsExpanded,
@@ -879,19 +892,18 @@ class _HomePageState extends State<HomePage> {
                       onSelect: (id) async {
                         await _openSession(context, id);
                         if (!context.mounted) return;
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => _MobileChatPage(sessionId: id),
-                          ),
-                        );
+                        Navigator.of(
+                          context,
+                        ).push(MaterialPageRoute(builder: (_) => _MobileChatPage(sessionId: id)));
                       },
-                      onNewSession: (projectId) =>
-                          _newSession(context, projectId: projectId),
+                      onNewSession: (projectId) => _newSession(context, projectId: projectId),
                       onNewProject: () => _newProject(context),
                       onEditProject: (p) => _editProject(context, p),
                       onEditProjectTags: (p) => _editProjectTags(context, p),
                       onGoHome: _goHome,
                     ),
+            ),
+          ),
         );
       },
     );
@@ -925,12 +937,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// 侧栏顶行的工具图标（排在「刷新」左侧）：审批 / 模板。
-  List<Widget> _sidebarToolbar(BuildContext context) => [
-        _approvalBadge(),
-        _templatesButton(context),
-      ];
-
   /// 侧栏顶行里的「模板」入口。
   Widget _templatesButton(BuildContext context) => IconButton(
         tooltip: '模板',
@@ -953,7 +959,7 @@ class _HomePageState extends State<HomePage> {
           _navigate(context, value);
         },
         // child 版按钮：尺寸就是 28×28（icon 版会套一个 48px 的 IconButton，
-        // 288px 的侧栏顶行放不下）。
+        // 280px 的侧栏顶行放不下）。
         child: const SizedBox(
           width: 28,
           height: 28,
@@ -1156,6 +1162,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _selectedId = null;
       _activeTaskId = null;
+      _tab = _WorkspaceTab.session;
       _showHome = true;
     });
   }
@@ -1181,7 +1188,7 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.fromLTRB(8, 12, 2, 8),
             child: Row(
               children: [
-                const BrandMark.solid(size: 22),
+                const BrandMark.solid(size: 26),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
@@ -1219,6 +1226,10 @@ class _HomePageState extends State<HomePage> {
           Divider(height: 1, color: theme.colorScheme.outlineVariant),
           Expanded(
             child: _WelcomeView(
+              onRecent: (id) async {
+                await _openSession(context, id);
+                if (mounted) _openChatOnMobile(id);
+              },
               onNewSession: () async {
                 final created = await _newSession(context);
                 if (created != null) _openChatOnMobile(created.id);
@@ -1366,7 +1377,9 @@ class _MoreMenuItem extends StatelessWidget {
 
 /// 欢迎页（尚未选中会话）：品牌水印 + 问候语 + 居中输入卡 + 快捷配置。
 class _WelcomeView extends StatefulWidget {
-  const _WelcomeView({required this.onSend, required this.onNewSession});
+  const _WelcomeView({required this.onSend, required this.onNewSession, required this.onRecent});
+
+  final ValueChanged<String> onRecent;
 
   /// Called with the first user message; the page creates the session.
   /// [config] 是快捷配置（AI专长 / 厂家 / 模型 / 思考强度），[mode] 是执行模式，
@@ -1377,7 +1390,8 @@ class _WelcomeView extends StatefulWidget {
     required _QuickStartConfig config,
     required AgentMode mode,
     String? projectPath,
-  }) onSend;
+  })
+  onSend;
 
   /// 未选专长时提供「新建会话」入口（走创建向导）。
   final Future<void> Function() onNewSession;
@@ -1417,13 +1431,13 @@ class _WelcomeViewState extends State<_WelcomeView> {
   final _pickedSkills = <String>{};
 
   _QuickStartConfig _config(String text) => _QuickStartConfig(
-        skills: _pickedSkills.intersection(mentionedSkills(text)).toList(),
-        expertiseIds: Set<String>.of(_expertiseIds),
-        providerId: _providerId,
-        model: _model,
-        thinking: _thinking,
-        reasoningEffort: _effort,
-      );
+    skills: _pickedSkills.intersection(mentionedSkills(text)).toList(),
+    expertiseIds: Set<String>.of(_expertiseIds),
+    providerId: _providerId,
+    model: _model,
+    thinking: _thinking,
+    reasoningEffort: _effort,
+  );
 
   /// 发送第一轮对话：直接用快捷配置建会话并发送（不再需要会话模板）。
   ///
@@ -1446,16 +1460,10 @@ class _WelcomeViewState extends State<_WelcomeView> {
     setState(() => _busy = true);
     unawaited(
       widget
-          .onSend(
-            text,
-            attachments,
-            config: _config(text),
-            mode: _mode,
-            projectPath: _projectPath,
-          )
+          .onSend(text, attachments, config: _config(text), mode: _mode, projectPath: _projectPath)
           .whenComplete(() {
-        if (mounted) setState(() => _busy = false);
-      }),
+            if (mounted) setState(() => _busy = false);
+          }),
     );
     return true;
   }
@@ -1471,10 +1479,7 @@ class _WelcomeViewState extends State<_WelcomeView> {
           '也可以进入「新建会话」向导，用模板与更多参数创建。',
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('取消')),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop('pick'),
             child: const Text('选择专长'),
@@ -1491,9 +1496,7 @@ class _WelcomeViewState extends State<_WelcomeView> {
 
   /// 切换厂家：模型重置为该厂家第一个模型，思考强度回到默认 low。
   void _changeProvider(String id) {
-    final models =
-        context.read<AppState>().config.providerById(id)?.models ??
-            const <String>[];
+    final models = context.read<AppState>().config.providerById(id)?.models ?? const <String>[];
     setState(() {
       _providerId = id;
       _model = models.isNotEmpty ? models.first : '';
@@ -1513,8 +1516,18 @@ class _WelcomeViewState extends State<_WelcomeView> {
 
   /// 选中/取消专长（输入栏下方直接点选）。
   void _toggleExpertise(String id) => setState(() {
-        if (!_expertiseIds.remove(id)) _expertiseIds.add(id);
-      });
+    if (!_expertiseIds.remove(id)) _expertiseIds.add(id);
+  });
+
+  String _recentTime(DateTime updated) {
+    final local = updated.toLocal();
+    final now = DateTime.now();
+    String two(int value) => value.toString().padLeft(2, '0');
+    final time = '${two(local.hour)}:${two(local.minute)}';
+    if (DateUtils.isSameDay(local, now)) return '今天 $time';
+    if (DateUtils.isSameDay(local, DateUtils.addDaysToDate(now, -1))) return '昨天 $time';
+    return '${local.year}-${two(local.month)}-${two(local.day)}';
+  }
 
   /// 输入栏下方的 AI专长选择区（居中、无围框）。
   Widget _buildExpertiseSection(AppState state) {
@@ -1533,8 +1546,7 @@ class _WelcomeViewState extends State<_WelcomeView> {
         Center(
           child: Text(
             'AI专长',
-            style: theme.textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.w400),
+            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w400),
           ),
         ),
         const SizedBox(height: 8),
@@ -1555,101 +1567,152 @@ class _WelcomeViewState extends State<_WelcomeView> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final state = context.watch<AppState>();
+    final recent = (List<Session>.of(
+      state.sessions,
+    )..sort((a, b) => b.updatedAt.compareTo(a.updatedAt))).take(3);
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 820),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(height: 12),
-              Center(
-                child: BrandMark.outline(
-                  size: 168,
-                  color: scheme.outlineVariant.withValues(alpha: 0.55),
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                '$_greeting，接下来交给我吧',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '描述你的需求，$kAppBrandName 会调用工具完成剩下的事',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 26),
-              InputArea(
-                key: const Key('welcome-input'),
-                skillsRoot: state.config.defaultToolCallsLimit != 0 &&
-                        state.config.providerById(_providerId)?.specFor(_model)?.toolCall != false
-                    ? state.paths.skillsDir : null,
-                onSkillPicked: _pickedSkills.add,
-                onTextChanged: (text) {
-                  if (_pickedSkills.isNotEmpty) {
-                    _pickedSkills.retainAll(mentionedSkills(text));
-                  }
-                },
-                onSend: (text, attachments) => _send(text, attachments),
-                onStop: () {},
-                running: _busy,
-                mode: _mode,
-                onModeChanged: (value) => setState(() => _mode = value),
-                hint: '描述你的任务，例如「帮我修复这个报错」',
-                afterMode: Row(
-                  mainAxisSize: MainAxisSize.min,
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 820,
+              minHeight: (constraints.maxHeight - 48).clamp(0.0, double.infinity),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _ProjectFolderPicker(
-                      path: _projectPath,
-                      onChanged: (path) => setState(() => _projectPath = path),
+                    SizedBox(height: ((constraints.maxHeight - 480) * .32).clamp(24.0, 170.0)),
+                    const Center(child: BrandMark.solid(size: 56)),
+                    const SizedBox(height: 18),
+                    Text(
+                      '$_greeting，接下来交给我吧',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
                     ),
-                    if (state.config.providers.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      ProviderPicker(
-                        providers: state.config.providers,
-                        value: _providerId,
-                        onChanged: _changeProvider,
-                      ),
-                      const SizedBox(width: 6),
-                      ModelPicker(
-                        provider: state.config.providers.firstWhere(
-                          (item) => item.id == _providerId,
-                          orElse: () => state.config.providers.first,
-                        ),
-                        model: _model,
-                        onChanged: (value) => setState(() => _model = value),
-                      ),
-                      const SizedBox(width: 6),
-                      ReasoningToggles(
-                        thinking: _thinking,
-                        onThinkingChanged: (value) =>
-                            setState(() => _thinking = value),
-                        effort: _effort,
-                        effortOptions: reasoningEffortOptionsFor(
-                          state.config.providers.firstWhere(
-                            (item) => item.id == _providerId,
-                            orElse: () => state.config.providers.first,
+                    const SizedBox(height: 8),
+                    Text(
+                      '描述你的需求，$kAppBrandName 会调用工具完成剩下的事',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 26),
+                    InputArea(
+                      key: const Key('welcome-input'),
+                      skillsRoot:
+                          state.config.defaultToolCallsLimit != 0 &&
+                              state.config.providerById(_providerId)?.specFor(_model)?.toolCall !=
+                                  false
+                          ? state.paths.skillsDir
+                          : null,
+                      onSkillPicked: _pickedSkills.add,
+                      onTextChanged: (text) {
+                        if (_pickedSkills.isNotEmpty) {
+                          _pickedSkills.retainAll(mentionedSkills(text));
+                        }
+                      },
+                      onSend: (text, attachments) => _send(text, attachments),
+                      onStop: () {},
+                      running: _busy,
+                      mode: _mode,
+                      onModeChanged: (value) => setState(() => _mode = value),
+                      hint: '描述你的任务，例如「帮我修复这个报错」',
+                      afterMode: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _ProjectFolderPicker(
+                            path: _projectPath,
+                            onChanged: (path) => setState(() => _projectPath = path),
                           ),
-                          _model,
-                        ),
-                        onEffortChanged: (value) =>
-                            setState(() => _effort = value),
+                          if (state.config.providers.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            ProviderPicker(
+                              providers: state.config.providers,
+                              value: _providerId,
+                              onChanged: _changeProvider,
+                            ),
+                            const SizedBox(width: 6),
+                            ModelPicker(
+                              provider: state.config.providers.firstWhere(
+                                (item) => item.id == _providerId,
+                                orElse: () => state.config.providers.first,
+                              ),
+                              model: _model,
+                              onChanged: (value) => setState(() => _model = value),
+                            ),
+                            const SizedBox(width: 6),
+                            ReasoningToggles(
+                              thinking: _thinking,
+                              onThinkingChanged: (value) => setState(() => _thinking = value),
+                              effort: _effort,
+                              effortOptions: reasoningEffortOptionsFor(
+                                state.config.providers.firstWhere(
+                                  (item) => item.id == _providerId,
+                                  orElse: () => state.config.providers.first,
+                                ),
+                                _model,
+                              ),
+                              onEffortChanged: (value) => setState(() => _effort = value),
+                            ),
+                          ],
+                        ],
                       ),
-                    ],
+                    ),
+                    const SizedBox(height: 14),
+                    _buildExpertiseSection(state),
                   ],
                 ),
-              ),
-              const SizedBox(height: 14),
-              _buildExpertiseSection(state),
-            ],
+                if (recent.isNotEmpty)
+                  Padding(
+                    key: const Key('welcome-recent'),
+                    padding: const EdgeInsets.only(top: 32),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text('最近会话', style: theme.textTheme.titleSmall),
+                        const SizedBox(height: 6),
+                        for (final session in recent)
+                          InkWell(
+                            key: ValueKey('welcome-session-${session.id}'),
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => widget.onRecent(session.id),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.chat_bubble_outline,
+                                    size: 17,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      sessionDisplayTitle(session, state, breadcrumb: true),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    _recentTime(session.updatedAt),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1775,7 +1838,7 @@ class _MobileChatPageState extends State<_MobileChatPage> {
 /// 侧栏会话搜索框右侧的「?」按钮弹出的**搜索语法**说明框。
 ///
 /// 语法原来写在输入框 hintText 里（`搜索：文本=项目 · $=全局会话 · #=标签`），
-/// 288px 的侧栏放不下，现在换成图标按钮 + 弹框。
+/// 280px 的侧栏放不下，现在换成图标按钮 + 弹框。
 Future<void> _showSidebarSearchSyntax(BuildContext context) {
   return showDialog<void>(
     context: context,
@@ -1845,12 +1908,15 @@ class _Sidebar extends StatelessWidget {
     required this.projects,
     required this.selectedId,
     required this.runningIds,
-    required this.batchSelected,
-    required this.onBatchArchivePressed,
-    required this.onBatchSelectToggle,
+    required this.onArchiveSession,
     required this.onSelect,
     required this.onNewSession,
     required this.onNewProject,
+    this.onTemplate,
+    this.onCollapse,
+    required this.searchFocus,
+    required this.searchOpen,
+    required this.onShowSearch,
     required this.tagFilter,
     required this.onTagToggle,
     required this.searchController,
@@ -1896,14 +1962,15 @@ class _Sidebar extends StatelessWidget {
   /// Ids of sessions whose agent turn is running (shown with a spinner).
   final Set<String> runningIds;
 
-  /// 批量归档：[scope]（[_batchGlobalScope] / [_batchProjectScope]）→ 选中的会话 id
-  ///。键存在 = 该组已开启批量归档（空集 = 未选）。
-  final Map<String, Set<String>> batchSelected;
-  final void Function(String scope) onBatchArchivePressed;
-  final void Function(String scope, String sessionId) onBatchSelectToggle;
+  final ValueChanged<Session> onArchiveSession;
   final void Function(String id) onSelect;
   final void Function(String? projectId) onNewSession;
   final VoidCallback onNewProject;
+  final ValueChanged<SessionTemplate>? onTemplate;
+  final VoidCallback? onCollapse;
+  final FocusNode searchFocus;
+  final bool searchOpen;
+  final ValueChanged<bool> onShowSearch;
   final Set<String> tagFilter;
   final void Function(String tag) onTagToggle;
 
@@ -1973,7 +2040,7 @@ class _Sidebar extends StatelessWidget {
   /// Back to the welcome page (clears the selected session).
   final VoidCallback? onGoHome;
 
-  /// 侧栏顶行的工具图标（排在「刷新」左侧）：审批 / 模板。
+  /// 审批和模板入口。
   final List<Widget> toolbarActions;
 
   /// 侧栏顶行、标题右侧的「更多」菜单。
@@ -1995,18 +2062,36 @@ class _Sidebar extends StatelessWidget {
       child: Column(
         children: [
           _brandRow(context, theme),
-          if (!compact) _tabRow(context, theme),
-          Divider(height: 1, color: scheme.outlineVariant),
+          if (!compact) _createRow(context, theme),
           Expanded(
             child: tab == _WorkspaceTab.session
                 ? _sessionList(context, theme)
                 : _noteList(context, theme),
           ),
+          if (!compact) ...[
+            const Divider(),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                children: [
+                  TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: scheme.onSurface),
+                    onPressed: () => Navigator.of(
+                      context,
+                    ).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
+                    icon: const Icon(Icons.settings_outlined, size: 18),
+                    label: const Text('设置'),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: _tabRow(context, theme)),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
-
 
   /// 会话 Tab 的列表区（搜索 + 标签筛选 + 全局会话 + 项目）。
   Widget _sessionList(BuildContext context, ThemeData theme) {
@@ -2036,7 +2121,7 @@ class _Sidebar extends StatelessWidget {
     // 「所属项目条目缺失」的会话：带 project id，但侧栏里没有这个项目分组
     // （项目 XML 被删 / 没同步过来 / 项目已归档 / 被标签筛选隐藏）。
     // 它们既不是全局会话（projectId 非空），也落不进任何项目分组，所以**并入全局
-    // 会话列表**，只换一个断链图标做标识（不新增分组）。
+    // 会话列表**，定位时同样跳到全局分组。
     final orphanIds = buildOrphanProjectSessions(
       taggedSessions,
       projectIds: <String>{for (final project in taggedProjects) project.id},
@@ -2056,231 +2141,307 @@ class _Sidebar extends StatelessWidget {
           .where((project) => projectMatchesSearch(project, query))
           .toList();
       global = const <Session>[];
-    } else if (searchActive &&
-        query.mode == SidebarSearchMode.globalSession) {
+    } else if (searchActive && query.mode == SidebarSearchMode.globalSession) {
       shownProjects = const <Project>[];
-      global = globalPool
-          .where((session) => sessionMatchesSearch(session, query))
-          .toList();
+      global = globalPool.where((session) => sessionMatchesSearch(session, query)).toList();
     } else {
       shownProjects = taggedProjects;
       global = globalPool;
     }
 
     final allTags = <String>{
+      ...tagFilter,
       for (final s in sessions) ...s.tags.where((t) => t.trim().isNotEmpty),
       for (final p in projects) ...p.tags.where((t) => t.trim().isNotEmpty),
-    }.toList()
-      ..sort();
+    }.toList()..sort();
 
     // 「最近会话」：最近使用的 n 个会话（含全局与项目会话），按更新时间倒序。
     // 搜索时隐藏（搜索结果才是主角）；标签筛选仍生效（与其余列表同一口径）。
-    final recentCount =
-        recentSessionCount < 0 ? 0 : recentSessionCount;
-    final recentSessions = (List<Session>.of(taggedSessions)
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)))
-        .take(recentCount)
-        .toList();
+    final recentCount = recentSessionCount < 0 ? 0 : recentSessionCount;
+    final recentSessions = (List<Session>.of(
+      taggedSessions,
+    )..sort((a, b) => b.updatedAt.compareTo(a.updatedAt))).take(recentCount).toList();
     final showRecent = !searchActive && recentSessions.isNotEmpty;
-    return ListView(
-      // Keep the trailing rows clear of the floating「新建会话」button.
-      padding: EdgeInsets.only(bottom: bottomInset),
+    final groups = <String, Project>{for (final project in shownProjects) project.id: project};
+    return Column(
       children: [
-        // ---- 搜索（样式与笔记 Tab 的搜索框一致：填充式圆角、无边框）----
         Padding(
-          padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-          child: TextField(
-            key: const Key('sidebar-search'),
-            controller: searchController,
-            onChanged: (_) => onSearchChanged(),
-            textInputAction: TextInputAction.search,
-            style: theme.textTheme.bodyMedium,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: '搜索项目 / 会话 / 标签',
-              prefixIcon: const Icon(Icons.search, size: 18),
-              // 右侧：有输入时先给一个清空键，再是「搜索语法」提示按钮。
-              suffixIcon: Row(
-                mainAxisSize: MainAxisSize.min,
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+          child: Column(
+            children: [
+              Row(
                 children: [
-                  if (searchController.text.isNotEmpty)
+                  Expanded(
+                    child: allTags.isEmpty
+                        ? Text(
+                            '标签',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          )
+                        : ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 72),
+                            child: SingleChildScrollView(
+                              primary: false,
+                              child: Wrap(
+                                spacing: 5,
+                                runSpacing: 2,
+                                children: [
+                                  for (final tag in allTags)
+                                    TagFilterChip(
+                                      label: tag,
+                                      selected: tagFilter.contains(tag),
+                                      onSelected: (_) => onTagToggle(tag),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                  ),
+                  if (tagFilter.isNotEmpty)
                     IconButton(
-                      tooltip: '清空搜索',
+                      tooltip: '清除筛选',
                       style: _brandRowIconStyle,
-                      icon: const Icon(Icons.close),
+                      icon: const Icon(Icons.filter_alt_off_outlined),
                       onPressed: () {
-                        searchController.clear();
-                        onSearchChanged();
+                        for (final tag in tagFilter.toList()) {
+                          onTagToggle(tag);
+                        }
                       },
                     ),
                   IconButton(
-                    key: const Key('sidebar-search-syntax'),
-                    tooltip: '搜索语法',
-                    style: _brandRowIconStyle,
-                    icon: const Icon(Icons.help_outline),
-                    onPressed: () => _showSidebarSearchSyntax(context),
+                    key: const Key('sidebar-toggle-search'),
+                    tooltip: searchOpen ? '收起并清空搜索' : '搜索会话',
+                    isSelected: searchOpen,
+                    icon: const Icon(Icons.search, size: 20),
+                    selectedIcon: const Icon(Icons.keyboard_arrow_up),
+                    onPressed: () => onShowSearch(!searchOpen),
                   ),
                 ],
               ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide.none,
-              ),
-              filled: true,
-              fillColor: scheme.surfaceContainer,
-            ),
-          ),
-        ),
-        // ---- 标签筛选 ------------------------------------------------
-        if (allTags.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 2,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text('#', style: theme.textTheme.labelSmall),
-                for (final tag in allTags)
-                  TagFilterChip(
-                    label: tag,
-                    selected: tagFilter.contains(tag),
-                    onSelected: (_) => onTagToggle(tag),
+              if (searchOpen)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: TextField(
+                    key: const Key('sidebar-search'),
+                    focusNode: searchFocus,
+                    controller: searchController,
+                    onChanged: (_) => onSearchChanged(),
+                    textInputAction: TextInputAction.search,
+                    style: theme.textTheme.bodyMedium,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 38),
+                      suffixIconConstraints: const BoxConstraints(minHeight: 36),
+                      hintText: '搜索项目 / 会话 / 标签',
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      // 右侧：有输入时先给一个清空键，再是「搜索语法」提示按钮。
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (searchController.text.isNotEmpty)
+                            IconButton(
+                              tooltip: '清空搜索',
+                              style: _brandRowIconStyle,
+                              icon: const Icon(Icons.close),
+                              onPressed: () {
+                                searchController.clear();
+                                onSearchChanged();
+                              },
+                            ),
+                          IconButton(
+                            key: const Key('sidebar-search-syntax'),
+                            tooltip: '搜索语法',
+                            style: _brandRowIconStyle,
+                            icon: const Icon(Icons.help_outline),
+                            onPressed: () => _showSidebarSearchSyntax(context),
+                          ),
+                        ],
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide.none,
+                      ),
+                      filled: true,
+                      fillColor: scheme.surfaceContainer,
+                    ),
                   ),
-              ],
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // 两个分组共享可用高度的上限，短列表按内容收缩，余量全部留给项目。
+                final height = constraints.maxHeight;
+                final rowLimit = ((height - 144) * .36).clamp(40.0, 240.0);
+                Widget sessionRows(String storageKey, List<Widget> rows) => ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: rowLimit),
+                  child: SingleChildScrollView(
+                    key: PageStorageKey(storageKey),
+                    primary: false,
+                    child: Column(children: rows),
+                  ),
+                );
+
+                final headers = <Widget>[
+                  // ---- 最近会话（打开或定位到原始行）---------
+                  if (showRecent)
+                    ExpansionTile(
+                      key: const PageStorageKey('sidebar-recent-sessions'),
+                      initiallyExpanded: false,
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                      childrenPadding: const EdgeInsets.only(left: 4),
+                      leading: const Icon(Icons.history, size: 20),
+                      dense: true,
+                      title: Text('最近会话', style: theme.textTheme.titleSmall),
+                      children: [
+                        sessionRows('sidebar-recent-scroll', [
+                          for (final session in recentSessions)
+                            _RecentSessionTile(
+                              session: session,
+                              title: sessionDisplayTitle(session, context.read<AppState>()),
+                              onLocate: () => _locateSession(
+                                session,
+                                groups[session.projectId] ?? searchController,
+                              ),
+                              selected: session.id == selectedId,
+                              running: runningIds.contains(session.id),
+                              onTap: () => onSelect(session.id),
+                            ),
+                        ]),
+                      ],
+                    ),
+                  // ---- 全局会话 ------------------------------------------------
+                  ExpansionTile(
+                    dense: true,
+                    key: const ValueKey('global-sessions'),
+                    expansionAnimationStyle: _groupAnimation,
+                    initiallyExpanded: globalSessionsExpanded,
+                    onExpansionChanged: onGlobalExpandedChanged,
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                    childrenPadding: const EdgeInsets.only(left: 4),
+                    leading: Icon(
+                      Icons.public_outlined,
+                      key: _GroupKey(searchController),
+                      size: 20,
+                    ),
+                    title: Row(
+                      children: [
+                        Expanded(child: Text('全局会话', style: theme.textTheme.titleSmall)),
+                        if (!compact)
+                          IconButton(
+                            style: _brandRowIconStyle,
+                            tooltip: '新建全局会话',
+                            onPressed: () => onNewSession(null),
+                            icon: const Icon(Icons.add),
+                          ),
+                      ],
+                    ),
+                    children: [
+                      sessionRows('sidebar-global-scroll', [
+                        for (final session in global)
+                          _SessionTile(
+                            session: session,
+                            selected: session.id == selectedId,
+                            running: runningIds.contains(session.id),
+                            onArchive: () => onArchiveSession(session),
+                            onTap: () => onSelect(session.id),
+                            onTagToggle: onTagToggle,
+                          ),
+                        if (global.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(44, 4, 16, 8),
+                            child: Text('暂无全局会话', style: TextStyle(color: Colors.grey)),
+                          ),
+                      ]),
+                    ],
+                  ),
+                  Divider(height: 1, color: scheme.outlineVariant),
+                  // ---- 项目 ----------------------------------------------------
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 8, 0),
+                    child: Row(
+                      children: [
+                        Text('项目', style: theme.textTheme.titleSmall),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: '新建项目',
+                          iconSize: 18,
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.create_new_folder_outlined),
+                          onPressed: onNewProject,
+                        ),
+                      ],
+                    ),
+                  ),
+                ];
+                // 保持屏外项目挂载，让最近会话的定位按钮可以直接展开目标。
+                final projects = Column(
+                  children: [
+                    for (final project in shownProjects)
+                      _ProjectGroup(
+                        project: project,
+                        sessions: taggedSessions.where((s) => s.projectId == project.id).toList(),
+                        selectedId: selectedId,
+                        runningIds: runningIds,
+                        onSelect: onSelect,
+                        onNewSession: () => onNewSession(project.id),
+                        onEdit: () => onEditProject?.call(project),
+                        onEditTags: () => onEditProjectTags?.call(project),
+                        onTagToggle: onTagToggle,
+                        onArchiveSession: onArchiveSession,
+                        onArchive: () =>
+                            context.read<AppState>().setProjectArchived(project.id, true),
+                        onDelete: () async {
+                          final state = context.read<AppState>();
+                          final ok = await confirmDeleteProject(
+                            context,
+                            '项目「${project.name.isEmpty ? project.id : project.name}」',
+                            state.totalSessionsOfProject(project.id),
+                          );
+                          if (ok && context.mounted) {
+                            await state.deleteProject(project.id);
+                          }
+                        },
+                      ),
+                    if (shownProjects.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
+                        child: Text('暂无项目', style: TextStyle(color: Colors.grey)),
+                      ),
+                    SizedBox(height: bottomInset),
+                  ],
+                );
+                return Column(
+                  children: [
+                    // 键盘弹出时若高度过小，分组区自身可滚动，仍与项目区分离。
+                    if (height < 260)
+                      Flexible(
+                        flex: 2,
+                        child: SingleChildScrollView(
+                          primary: false,
+                          child: Column(children: headers),
+                        ),
+                      )
+                    else
+                      ...headers,
+                    Expanded(
+                      child: SingleChildScrollView(
+                        key: const PageStorageKey('sidebar-project-scroll'),
+                        primary: false,
+                        child: projects,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
-        // ---- 最近会话（下拉菜单：只看工作状态 + 点击打开会话）---------
-        if (showRecent)
-          ExpansionTile(
-            key: const PageStorageKey('sidebar-recent-sessions'),
-            initiallyExpanded: false,
-            tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-            childrenPadding: const EdgeInsets.only(left: 4),
-            leading: const Icon(Icons.history, size: 20),
-            title: const Text('最近会话'),
-            children: [
-              for (final session in recentSessions)
-                _RecentSessionTile(
-                  session: session,
-                  title: sessionDisplayTitle(session, context.read<AppState>()),
-                  selected: session.id == selectedId,
-                  running: runningIds.contains(session.id),
-                  onTap: () => onSelect(session.id),
-                ),
-            ],
-          ),
-        // ---- 全局会话 ------------------------------------------------
-        ExpansionTile(
-          initiallyExpanded: globalSessionsExpanded,
-          onExpansionChanged: onGlobalExpandedChanged,
-          tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-          childrenPadding: const EdgeInsets.only(left: 4),
-          leading: const Icon(Icons.public_outlined, size: 20),
-          title: Row(
-            children: [
-              const Expanded(child: Text('全局会话')),
-              _BatchArchiveButton(
-                key: const Key('batch-archive-global'),
-                enabled: batchSelected.containsKey(_batchGlobalScope),
-                selectedCount: batchSelected[_batchGlobalScope]?.length ?? 0,
-                onPressed: () => onBatchArchivePressed(_batchGlobalScope),
-              ),
-            ],
-          ),
-          children: [
-            for (final session in global)
-              _SessionTile(
-                session: session,
-                selected: session.id == selectedId,
-                running: runningIds.contains(session.id),
-                indent: 12,
-                leading: orphanIds.contains(session.id)
-                    ? const Tooltip(
-                        message: '所属项目不在侧栏（已删除 / 未同步 / 已归档 / 被标签筛选隐藏）',
-                        child: Icon(Icons.folder_off_outlined, size: 20),
-                      )
-                    : const Icon(Icons.chat_bubble_outline, size: 20),
-                batchEnabled: batchSelected.containsKey(_batchGlobalScope),
-                checked: batchSelected[_batchGlobalScope]?.contains(session.id) ?? false,
-                onCheckedChanged: () =>
-                    onBatchSelectToggle(_batchGlobalScope, session.id),
-                onTap: () => onSelect(session.id),
-                onTagToggle: onTagToggle,
-              ),
-            if (global.isEmpty)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(44, 4, 16, 8),
-                child: Text(
-                  '暂无全局会话',
-                  style: TextStyle(color: Colors.grey),
-                ),
-              ),
-          ],
         ),
-        Divider(height: 1, color: scheme.outlineVariant),
-        // ---- 项目 ----------------------------------------------------
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 8, 0),
-          child: Row(
-            children: [
-              Text(
-                '项目',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              const Spacer(),
-              IconButton(
-                tooltip: '新建项目',
-                iconSize: 18,
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.create_new_folder_outlined),
-                onPressed: onNewProject,
-              ),
-            ],
-          ),
-        ),
-        for (final project in shownProjects)
-          _ProjectGroup(
-            project: project,
-            sessions: taggedSessions
-                .where((s) => s.projectId == project.id)
-                .toList(),
-            selectedId: selectedId,
-            runningIds: runningIds,
-            onSelect: onSelect,
-            onNewSession: () => onNewSession(project.id),
-            onEdit: () => onEditProject?.call(project),
-            onEditTags: () => onEditProjectTags?.call(project),
-            onTagToggle: onTagToggle,
-            batchEnabled:
-                batchSelected.containsKey(_batchProjectScope(project.id)),
-            batchSelectedIds: batchSelected[_batchProjectScope(project.id)] ??
-                const <String>{},
-            onBatchArchivePressed: () =>
-                onBatchArchivePressed(_batchProjectScope(project.id)),
-            onBatchSelectToggle: (sessionId) =>
-                onBatchSelectToggle(_batchProjectScope(project.id), sessionId),
-            onArchive: () =>
-                context.read<AppState>().setProjectArchived(project.id, true),
-            onDelete: () async {
-              final state = context.read<AppState>();
-              final ok = await confirmDeleteProject(
-                context,
-                '项目「${project.name.isEmpty ? project.id : project.name}」',
-                state.totalSessionsOfProject(project.id),
-              );
-              if (ok && context.mounted) {
-                await state.deleteProject(project.id);
-              }
-            },
-          ),
-        if (shownProjects.isEmpty)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: Text('暂无项目', style: TextStyle(color: Colors.grey)),
-          ),
       ],
     );
   }
@@ -2307,11 +2468,11 @@ class _Sidebar extends StatelessWidget {
     );
   }
 
-  /// 顶行：徽标 + 「☰ 更多」+ 标题 + 审批 / 模板 / 刷新 / 新建 / 回到首页。
+  /// 桌面端点击徽标返回首页，新建与模板选择合并在下一行。
   ///
   /// 「刷新」按钮在两个 Tab 之间**复用同一个 widget**，只换 tooltip 与行为；
   /// 「＋ 新建」在会话 Tab 新建会话、在笔记 Tab 新建笔记。
-  /// 侧栏只有 `AppTheme.sidebarWidth`（288px）宽：按钮统一 28×28（图标 17）
+  /// 侧栏只有 `AppTheme.sidebarWidth`（280px）宽：按钮统一 28×28（图标 17）
   /// 且**彼此留 [_brandRowGap] 的间距**（贴在一起会显得很挤）；标题占掉剩余
   /// 宽度并从左对齐，过长时省略。
   /// 「打开外部 Markdown」不再是独立按钮（顶行放不下 7 个），已并入「更多」菜单。
@@ -2335,45 +2496,59 @@ class _Sidebar extends StatelessWidget {
             ? null
             : (isNote ? (onRefreshNotes ?? onRefreshSessions) : onRefreshSessions),
       ),
-      IconButton.filled(
-        tooltip: isNote ? '新建笔记' : '新建会话',
-        style: _brandRowIconStyle.merge(
-          IconButton.styleFrom(
-            // 图标颜色必须显式给 onPrimary：应用的 iconTheme 把所有 IconButton
-            // 的前景色定成 onSurfaceVariant，而 filled 按钮的底色是 primary
-            // —— 深灰图标压在蓝底上几乎看不见（只剩一个蓝圆块）。
-            foregroundColor: theme.colorScheme.onPrimary,
-            backgroundColor: theme.colorScheme.primary,
+      if (compact)
+        IconButton.filled(
+          tooltip: isNote ? '新建笔记' : '新建会话',
+          style: _brandRowIconStyle.merge(
+            IconButton.styleFrom(
+              // 图标颜色必须显式给 onPrimary：应用的 iconTheme 把所有 IconButton
+              // 的前景色定成 onSurfaceVariant，而 filled 按钮的底色是 primary
+              // —— 深灰图标压在蓝底上几乎看不见（只剩一个蓝圆块）。
+              foregroundColor: theme.colorScheme.onPrimary,
+              backgroundColor: theme.colorScheme.primary,
+            ),
           ),
+          icon: const Icon(Icons.add),
+          onPressed: isNote ? onNewNote : () => onNewSession(null),
         ),
-        icon: const Icon(Icons.add),
-        onPressed: isNote ? onNewNote : () => onNewSession(null),
-      ),
-      IconButton(
-        tooltip: '回到首页',
-        style: _brandRowIconStyle,
-        icon: const Icon(Icons.home_outlined),
-        onPressed: onGoHome,
-      ),
+      if (!compact)
+        IconButton(
+          tooltip: '收起侧边栏',
+          style: _brandRowIconStyle,
+          onPressed: onCollapse,
+          icon: const Icon(Icons.keyboard_double_arrow_left),
+        ),
+      if (compact)
+        IconButton(
+          tooltip: '回到首页',
+          style: _brandRowIconStyle,
+          icon: const Icon(Icons.home_outlined),
+          onPressed: onGoHome,
+        ),
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 12, 2, 8),
       child: Row(
         children: [
-          const BrandMark.solid(size: 22),
-          const SizedBox(width: 4),
-          ?titleMenu,
-          const SizedBox(width: 4),
+          if (compact)
+            const BrandMark.solid(size: 26)
+          else
+            IconButton(
+              tooltip: '回到首页',
+              style: _brandRowIconStyle,
+              onPressed: onGoHome,
+              icon: const BrandMark.solid(size: 26),
+            ),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
               kAppBrandName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
+          ?titleMenu,
           for (var i = 0; i < actions.length; i++) ...[
             if (i > 0) const SizedBox(width: _brandRowGap),
             actions[i],
@@ -2383,10 +2558,107 @@ class _Sidebar extends StatelessWidget {
     );
   }
 
-  /// 工作区 Tab（会话 | 笔记）：顶行下方、列表上方。
+  Widget _createRow(BuildContext context, ThemeData theme) {
+    final note = tab == _WorkspaceTab.note;
+    final label = note ? '新建笔记' : '新建会话';
+    final templates = context.watch<AppState>().templates;
+    final colors = theme.colorScheme;
+    return Container(
+      height: 38,
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      child: Material(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: Row(
+          children: [
+            Expanded(
+              child: Tooltip(
+                message: label,
+                child: InkWell(
+                  onTap: note ? onNewNote : () => onNewSession(null),
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 12),
+                      Icon(Icons.add, color: colors.primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        label,
+                        style: theme.textTheme.titleSmall?.copyWith(color: colors.primary),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (!note) ...[
+              VerticalDivider(width: 1, color: colors.primary.withValues(alpha: .16)),
+              MenuAnchor(
+                builder: (context, menu, _) => IconButton(
+                  tooltip: '模板',
+                  color: colors.primary,
+                  onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+                  icon: const Icon(Icons.expand_more),
+                ),
+                menuChildren: [
+                  // 限制整个菜单的高度，让滚动只发生在模板列表内。
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: (MediaQuery.sizeOf(context).height * .6).clamp(96.0, 420.0),
+                    ),
+                    child: SizedBox(
+                      width: 256,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          MenuItemButton(
+                            leadingIcon: const Icon(Icons.dashboard_customize_outlined),
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => const TemplatesPage()),
+                            ),
+                            child: const Text('管理会话模板'),
+                          ),
+                          if (templates.isNotEmpty) ...[
+                            const Divider(height: 1),
+                            Flexible(
+                              child: SingleChildScrollView(
+                                key: const Key('session-template-list'),
+                                primary: false,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    for (final template in templates)
+                                      MenuItemButton(
+                                        onPressed: () => onTemplate!(template),
+                                        leadingIcon: const Icon(Icons.description_outlined),
+                                        child: Text(
+                                          template.name.isEmpty ? '(未命名模板)' : template.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _tabRow(BuildContext context, ThemeData theme) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+    return Semantics(
+      container: true,
       child: Container(
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
@@ -2427,38 +2699,72 @@ class _Sidebar extends StatelessWidget {
   ) {
     final selected = tab == value;
     return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(9),
-        onTap: () => onTabChanged(value),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
-            color: selected ? theme.colorScheme.surface : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                selected ? selectedIcon : icon,
-                size: 16,
-                color: selected
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: selected
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
-                  fontWeight: selected ? FontWeight.w600 : null,
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(9),
+          onTap: () => onTabChanged(value),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            decoration: BoxDecoration(
+              color: selected ? theme.colorScheme.primaryContainer : Colors.transparent,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  selected ? selectedIcon : icon,
+                  size: 16,
+                  color: selected ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
                 ),
-              ),
-            ],
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: selected
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurfaceVariant,
+                    fontWeight: selected ? FontWeight.w600 : null,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 桌面端仅在鼠标经过或键盘聚焦时展开行操作，触屏保持常显。
+class _SidebarActions extends StatefulWidget {
+  const _SidebarActions({required this.builder});
+  final Widget Function(bool visible) builder;
+
+  @override
+  State<_SidebarActions> createState() => _SidebarActionsState();
+}
+
+class _SidebarActionsState extends State<_SidebarActions> {
+  bool hovered = false;
+  bool focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final platform = Theme.of(context).platform;
+    if (platform == TargetPlatform.android ||
+        platform == TargetPlatform.iOS ||
+        MediaQuery.accessibleNavigationOf(context)) {
+      return widget.builder(true);
+    }
+    return MouseRegion(
+      onEnter: (_) => setState(() => hovered = true),
+      onExit: (_) => setState(() => hovered = false),
+      child: Focus(
+        onFocusChange: (value) => setState(() => focused = value),
+        child: widget.builder(hovered || focused),
       ),
     );
   }
@@ -2478,10 +2784,7 @@ class _ProjectGroup extends StatelessWidget {
     required this.onTagToggle,
     required this.onArchive,
     required this.onDelete,
-    required this.batchEnabled,
-    required this.batchSelectedIds,
-    required this.onBatchArchivePressed,
-    required this.onBatchSelectToggle,
+    required this.onArchiveSession,
   });
 
   final Project project;
@@ -2496,99 +2799,195 @@ class _ProjectGroup extends StatelessWidget {
   final VoidCallback onArchive;
   final VoidCallback onDelete;
 
-  /// 本项目的批量归档状态（只管本项目的会话）。
-  final bool batchEnabled;
-  final Set<String> batchSelectedIds;
-  final VoidCallback onBatchArchivePressed;
-  final void Function(String sessionId) onBatchSelectToggle;
+  final ValueChanged<Session> onArchiveSession;
 
   @override
   Widget build(BuildContext context) {
-    return ExpansionTile(
-      initiallyExpanded: false,
-      dense: true,
-      visualDensity: VisualDensity.compact,
-      tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-      leading: const Icon(Icons.folder_outlined, size: 20),
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+    return _SidebarActions(
+      builder: (visible) => ExpansionTile(
+        shape: const Border(),
+        key: PageStorageKey('project-${project.id}'),
+        expansionAnimationStyle: _groupAnimation,
+        initiallyExpanded: false,
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+        leading: _ProjectFolderIcon(key: _GroupKey(project)),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              project.name.isEmpty ? '(未命名项目)' : project.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            _TagBadges(tags: project.tags, onTagToggle: onTagToggle),
+          ],
+        ),
+        trailing: !visible
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: '在项目中新建会话',
+                    iconSize: 18,
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.add),
+                    onPressed: onNewSession,
+                  ),
+                  PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_vert, size: 18),
+                    onSelected: (value) {
+                      switch (value) {
+                        case 'edit':
+                          onEdit();
+                        case 'tags':
+                          onEditTags();
+                        case 'archive':
+                          onArchive();
+                        case 'delete':
+                          onDelete();
+                      }
+                    },
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(value: 'edit', child: Text('编辑')),
+                      PopupMenuItem(value: 'tags', child: Text('编辑标签')),
+                      PopupMenuItem(value: 'archive', child: Text('归档')),
+                      PopupMenuItem(value: 'delete', child: Text('删除')),
+                    ],
+                  ),
+                ],
+              ),
         children: [
-          Text(
-            project.name.isEmpty ? '(未命名项目)' : project.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          _TagBadges(tags: project.tags, onTagToggle: onTagToggle),
+          for (final session in sessions)
+            _SessionTile(
+              session: session,
+              selected: session.id == selectedId,
+              running: runningIds.contains(session.id),
+              onArchive: () => onArchiveSession(session),
+              onTap: () => onSelect(session.id),
+              onTagToggle: onTagToggle,
+            ),
+          if (sessions.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(44, 4, 16, 4),
+              child: Text('暂无会话', style: TextStyle(color: Colors.grey)),
+            ),
         ],
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _BatchArchiveButton(
-            key: Key('batch-archive-project-${project.id}'),
-            enabled: batchEnabled,
-            selectedCount: batchSelectedIds.length,
-            onPressed: onBatchArchivePressed,
-          ),
-          IconButton(
-            tooltip: '在项目中新建会话',
-            iconSize: 18,
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.add),
-            onPressed: onNewSession,
-          ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, size: 18),
-            onSelected: (value) {
-              switch (value) {
-                case 'edit':
-                  onEdit();
-                case 'tags':
-                  onEditTags();
-                case 'archive':
-                  onArchive();
-                case 'delete':
-                  onDelete();
-              }
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem(value: 'edit', child: Text('编辑')),
-              PopupMenuItem(value: 'tags', child: Text('编辑标签')),
-              PopupMenuItem(value: 'archive', child: Text('归档')),
-              PopupMenuItem(value: 'delete', child: Text('删除')),
-            ],
-          ),
-        ],
-      ),
-      children: [
-        for (final session in sessions)
-          _SessionTile(
-            session: session,
-            selected: session.id == selectedId,
-            running: runningIds.contains(session.id),
-            indent: 28,
-            leading: const Icon(Icons.forum_outlined, size: 18),
-            batchEnabled: batchEnabled,
-            checked: batchSelectedIds.contains(session.id),
-            onCheckedChanged: () => onBatchSelectToggle(session.id),
-            onTap: () => onSelect(session.id),
-            onTagToggle: onTagToggle,
-          ),
-        if (sessions.isEmpty)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(44, 4, 16, 4),
-            child: Text('暂无会话', style: TextStyle(color: Colors.grey)),
-          ),
-      ],
     );
   }
 }
 
-/// 「最近会话」下拉菜单里的一行。
-///
-/// 只提供两件事：会话是否在工作的状态（运行中 = 转圈，空闲 = 对话图标）、
-/// 点击打开会话。会话的更多操作 / 批量归档 / 标签等都不在这里开放。
+/// 文件夹使用相同的背板。展开时将前盖向右倾斜，显示打开的空间。
+class _ProjectFolderIcon extends StatelessWidget {
+  const _ProjectFolderIcon({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = ExpansibleController.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final open = controller.isExpanded;
+        return CustomPaint(
+          key: ValueKey(open ? 'folder-open' : 'folder-closed'),
+          size: const Size.square(18),
+          painter: _FolderPainter(open, open ? scheme.primary : scheme.onSurfaceVariant),
+        );
+      },
+    );
+  }
+}
+
+class _FolderPainter extends CustomPainter {
+  const _FolderPainter(this.open, this.color);
+  final bool open;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    final outline = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.55
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    final folder = Path()
+      ..moveTo(4, 20)
+      ..quadraticBezierTo(2, 20, 2, 18)
+      ..lineTo(2, 6)
+      ..quadraticBezierTo(2, 4, 4, 4)
+      ..lineTo(9, 4)
+      ..lineTo(12, 7)
+      ..lineTo(open ? 17 : 19, 7);
+    if (open) {
+      folder
+        ..quadraticBezierTo(19, 7, 19, 9)
+        ..lineTo(19, 10);
+      final flap = Path()
+        ..moveTo(3, 20)
+        ..lineTo(6.5, 11.5)
+        ..quadraticBezierTo(7, 10, 8.5, 10)
+        ..lineTo(22, 10)
+        ..quadraticBezierTo(23.5, 10, 23, 11.5)
+        ..lineTo(19.5, 19)
+        ..quadraticBezierTo(19, 20, 17.5, 20)
+        ..close();
+      canvas.drawPath(flap, Paint()..color = color.withValues(alpha: .09));
+      canvas.drawPath(flap, outline);
+    } else {
+      folder
+        ..quadraticBezierTo(21, 7, 21, 9)
+        ..lineTo(21, 18)
+        ..quadraticBezierTo(21, 20, 19, 20)
+        ..close()
+        ..moveTo(2, 10)
+        ..lineTo(21, 10);
+    }
+    canvas.drawPath(folder, outline);
+  }
+
+  @override
+  bool shouldRepaint(_FolderPainter old) => open != old.open || color != old.color;
+}
+
+const _groupAnimation = AnimationStyle(duration: Duration(milliseconds: 180));
+
+class _GroupKey extends GlobalObjectKey {
+  const _GroupKey(super.value);
+}
+
+class _RowKey extends GlobalObjectKey<_SessionTileState> {
+  const _RowKey(super.value);
+}
+
+Future<void> _locateSession(Session session, Object group) async {
+  final header = _GroupKey(group).currentContext;
+  if (header == null) return;
+  final controller = ExpansibleController.of(header);
+  if (!controller.isExpanded) {
+    controller.expand();
+    // 动画从下一次布局开始，等展开后再按最终的滚动范围定位。
+    await WidgetsBinding.instance.endOfFrame;
+    await Future<void>.delayed(_groupAnimation.duration!);
+    await WidgetsBinding.instance.endOfFrame;
+  }
+  final row = _RowKey(session).currentState;
+  if (row == null || !row.mounted) return;
+  await Scrollable.ensureVisible(
+    row.context,
+    alignment: .45,
+    duration: const Duration(milliseconds: 240),
+    curve: Curves.easeOutCubic,
+  );
+  if (row.mounted) row.highlight();
+}
+
 class _RecentSessionTile extends StatelessWidget {
   const _RecentSessionTile({
     required this.session,
@@ -2596,163 +2995,148 @@ class _RecentSessionTile extends StatelessWidget {
     required this.selected,
     required this.running,
     required this.onTap,
+    required this.onLocate,
   });
 
   final Session session;
-
-  /// 已按 `{会话标题} - {项目}`（全局会话只有标题）拼好的展示名。
   final String title;
   final bool selected;
   final bool running;
   final VoidCallback onTap;
+  final VoidCallback onLocate;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final status = running
-        ? SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: theme.colorScheme.primary,
-            ),
-          )
-        : Icon(
-            Icons.chat_bubble_outline,
-            size: 20,
-            color: theme.colorScheme.onSurfaceVariant,
-          );
     return ListTile(
       key: Key('recent-session-${session.id}'),
       dense: true,
       visualDensity: VisualDensity.compact,
       minVerticalPadding: 0,
       selected: selected,
-      contentPadding: const EdgeInsets.only(left: 24, right: 8),
-      leading: Tooltip(
-        message: running ? '正在工作' : '空闲',
-        child: status,
-      ),
-      title: Text(
-        title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      contentPadding: const EdgeInsets.only(left: 30, right: 6),
+      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (running) const _RunningIndicator(),
+          IconButton(
+            key: ValueKey('locate-${session.id}'),
+            tooltip: '定位到会话',
+            style: _brandRowIconStyle,
+            icon: const Icon(Icons.my_location_outlined),
+            onPressed: onLocate,
+          ),
+        ],
       ),
       onTap: onTap,
     );
   }
 }
 
-/// A single session row with its context menu.
-class _SessionTile extends StatelessWidget {
-  const _SessionTile({
+class _RunningIndicator extends StatelessWidget {
+  const _RunningIndicator();
+
+  @override
+  Widget build(BuildContext context) => const Tooltip(
+    message: '正在工作',
+    child: SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+  );
+}
+
+class _SessionTile extends StatefulWidget {
+  _SessionTile({
     required this.session,
     required this.selected,
-    required this.leading,
     required this.onTap,
+    required this.onArchive,
     required this.onTagToggle,
-    this.indent = 0,
-    this.running = false,
-    this.batchEnabled = false,
-    this.checked = false,
-    this.onCheckedChanged,
-  });
+    required this.running,
+  }) : super(key: _RowKey(session));
 
   final Session session;
   final bool selected;
-  final Widget leading;
   final VoidCallback onTap;
-
-  /// 点击标签 badge = 按该标签筛选。
-  final void Function(String tag) onTagToggle;
-  final double indent;
-
-  /// Whether the session's agent turn is running — replaces [leading] with a
-  /// spinning progress ring so an in-progress session is visible at a glance.
+  final VoidCallback onArchive;
+  final ValueChanged<String> onTagToggle;
   final bool running;
 
-  /// 所属组是否已开启批量归档（true 时行首出现复选框，行点击 = 勾选）。
-  final bool batchEnabled;
-  final bool checked;
-  final VoidCallback? onCheckedChanged;
+  @override
+  State<_SessionTile> createState() => _SessionTileState();
+}
+
+class _SessionTileState extends State<_SessionTile> {
+  Timer? _timer;
+  bool _highlight = false;
+
+  void highlight() {
+    _timer?.cancel();
+    setState(() => _highlight = true);
+    _timer = Timer(const Duration(milliseconds: 1500), () => setState(() => _highlight = false));
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // 运行中的会话不能参与批量归档（复选框禁用，行点击也不响应）。
-    final selectable = batchEnabled && !running;
-    final leadingIcon = running
-        ? SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: theme.colorScheme.primary,
-            ),
-          )
-        : leading;
-    // 复选框固定贴左（不随全局/项目的树缩进错位），缩进留给图标与标题。
-    final rowLeading = batchEnabled
-        ? Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Checkbox(
-                value: selectable && checked,
-                onChanged:
-                    selectable ? (_) => onCheckedChanged?.call() : null,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
+    final session = widget.session;
+    return _SidebarActions(
+      builder: (visible) => ListTile(
+        key: ValueKey('session-row-${session.id}'),
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        selectedColor: theme.colorScheme.primary,
+        selectedTileColor: _highlight ? theme.colorScheme.primary.withValues(alpha: .22) : null,
+        selected: widget.selected || _highlight,
+        contentPadding: const EdgeInsets.only(left: 30, right: 4),
+        horizontalTitleGap: 4,
+        minVerticalPadding: 0,
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(
+                session.title.isNotEmpty ? session.title : '(未命名会话)',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              SizedBox(width: indent),
-              leadingIcon,
-            ],
-          )
-        : leadingIcon;
-    return ListTile(
-      dense: true,
-      visualDensity: VisualDensity.compact,
-      selected: selected,
-      contentPadding: batchEnabled
-          ? const EdgeInsets.only(left: 4, right: 8)
-          : EdgeInsets.only(left: 16 + indent, right: 8),
-      horizontalTitleGap: batchEnabled ? 8 : null,
-      minVerticalPadding: 0,
-      leading: rowLeading,
-      title: Row(
-        children: [
-          if (session.isTaskSession) ...[
-            Icon(Icons.checklist, size: 14, color: theme.colorScheme.primary),
-            const SizedBox(width: 4),
+            ),
+            if (session.isTaskSession && session.tasks.isNotEmpty)
+              Text(
+                '${session.tasks.where((t) => t.done).length}/${session.tasks.length}',
+                style: theme.textTheme.bodySmall,
+              ),
           ],
-          Expanded(
-            child: Text(
-              session.title.isNotEmpty ? session.title : '(未命名会话)',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          if (session.isTaskSession && session.tasks.isNotEmpty)
-            Text(
-              '${session.tasks.where((t) => t.done).length}/${session.tasks.length}',
-              style: theme.textTheme.bodySmall,
-            ),
-        ],
+        ),
+        subtitle: session.tags.isEmpty
+            ? null
+            : _TagBadges(tags: session.tags, onTagToggle: widget.onTagToggle),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.running) const _RunningIndicator(),
+            if (visible || widget.selected) ...[
+              if (!widget.running)
+                IconButton(
+                  key: ValueKey('archive-${session.id}'),
+                  tooltip: '归档会话',
+                  style: _brandRowIconStyle,
+                  icon: const Icon(Icons.archive_outlined),
+                  onPressed: widget.onArchive,
+                ),
+              _SessionMenu(
+                session: session,
+                state: context.read<AppState>(),
+                onShowFiles: widget.onTap,
+              ),
+            ],
+          ],
+        ),
+        onTap: widget.onTap,
       ),
-      subtitle: session.tags.isEmpty
-          ? null
-          : _TagBadges(tags: session.tags, onTagToggle: onTagToggle),
-      trailing: batchEnabled
-          ? null
-          : _SessionMenu(
-              session: session,
-              state: context.read<AppState>(),
-              // 第二入口：先选中会话，再请它切到资源视图。
-              onShowFiles: onTap,
-            ),
-      onTap: batchEnabled
-          ? (selectable ? () => onCheckedChanged?.call() : null)
-          : onTap,
     );
   }
 }
@@ -2794,10 +3178,7 @@ class _TagBadges extends StatelessWidget {
               ),
             ),
           if (tags.length > 3)
-            Text(
-              '+${tags.length - 3}',
-              style: theme.textTheme.labelSmall?.copyWith(fontSize: 10),
-            ),
+            Text('+${tags.length - 3}', style: theme.textTheme.labelSmall?.copyWith(fontSize: 10)),
         ],
       ),
     );
@@ -2835,7 +3216,6 @@ class _SessionMenu extends StatelessWidget {
         PopupMenuItem(value: 'skills', child: Text('会话技能')),
         PopupMenuItem(value: 'extensions', child: Text('扩展应用工具')),
         PopupMenuItem(value: 'open_dir', child: Text('打开工作目录')),
-        PopupMenuItem(value: 'archive', child: Text('归档')),
         PopupMenuItem(value: 'delete', child: Text('删除')),
       ],
     );
@@ -2887,9 +3267,6 @@ class _SessionMenu extends StatelessWidget {
       case 'extensions':
         // 会话级裁剪：勾选即写进 session.tools（`<tools>` 仍是唯一依据）。
         await showExtensionToolsDialog(context, state, session);
-      case 'archive':
-        await state.setSessionArchived(session.id, true);
-        if (context.mounted) _toast(context, '已归档会话');
       case 'delete':
         if (!context.mounted) return;
         final ok = await confirmDelete(
@@ -3542,23 +3919,21 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
     final history = widget.taskId == null
         ? session.messages
         : session.taskHistory(widget.taskId);
-    final messages = history
-        .where((m) => m.role != MessageRole.system)
-        .toList(growable: false);
-    final lastUserIndex =
-        SessionOps.lastUserIndex(session, onlyTaskId: widget.taskId);
+    final messages = chatRows(
+      history is List<SessionMessage> ? history : history.toList(growable: false),
+    );
+    final lastUserIndex = SessionOps.lastUserIndex(session, onlyTaskId: widget.taskId);
     // 同一会话串行执行：只有本视图所属任务在运行时才显示流式区。
     final live = controller.isRunning && controller.runningTaskId == widget.taskId;
     // 任务勾了「完成」→ 锁定发送（需求二）。取消勾选即恢复。
-    final taskDone =
-        widget.taskId != null && (session.taskById(widget.taskId)?.done ?? false);
+    final taskDone = widget.taskId != null && (session.taskById(widget.taskId)?.done ?? false);
     // 「代码」类文件是否在资源查看里列出（项目配置，默认不看）。
     final showCodeFiles = _projectShowsCodeFiles(session);
 
     // 从文件管理器把文件拖到对话主区 → 交给输入卡暂存（与「附件」按钮同一条路径）。
     return FileDropZone(
       onFiles: (paths) => _inputKey.currentState?.stagePaths(paths),
-        child: Column(
+      child: Column(
         children: [
           if (widget.taskId != null) ...[
             TaskChatHeader(
@@ -3579,8 +3954,7 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
               onShowFiles: () => setState(() => _view = _ChatPanelView.files),
               onToggleFilesSidebar: widget.mobileLayout
                   ? null
-                  : () =>
-                      setState(() => _filesSidebarOpen = !_filesSidebarOpen),
+                  : () => setState(() => _filesSidebarOpen = !_filesSidebarOpen),
               filesSidebarOpen: _filesSidebarOpen,
             ),
             const Divider(height: 1),
@@ -3598,84 +3972,99 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
               ),
             )
           else
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final chat = Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 900),
-                child: ListView.builder(
-                  controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              itemCount: messages.length + (live ? 1 : 0),
-              itemBuilder: (context, index) {
-                if (index >= messages.length) {
-                  return _LiveStream(controller: controller);
-                }
-                final message = messages[index];
-                final globalIndex = session.messages.indexOf(message);
-                final isLastUser = globalIndex == lastUserIndex;
-                // assistant 卡的「本轮耗时」= 接收时间 − 本轮起始 user 的发送时间。
-                final turnUserAt = message.role == MessageRole.assistant
-                    ? _turnUserAt(session.messages, globalIndex)
-                    : null;
-                return Padding(
-                  key: isLastUser ? _lastUserKey : null,
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: MessageBubble(
-                    projectRoot: context.read<AppState>().projectById(session.projectId)?.sandbox ?? session.sandbox,
-                    message: message,
-                    isLastUser: isLastUser,
-                    turnUserAt: turnUserAt,
-                    onEdit: () => _editLastUser(context, session),
-                    onDelete: () async {
-                      final shared = widget.taskId != null && message.taskId == null;
-                      final ok = await confirmDelete(
-                        context,
-                        shared ? '所有任务共用的这条预置消息' : '这条消息',
-                      );
-                      if (!ok) return;
-                      SessionOps.deleteMessage(session, globalIndex);
-                      await controller.save();
-                      if (mounted) setState(() {});
-                    },
-                  ),
-                );
-                  },
-                ),
-              ),
-                );
-                // 资源边栏：宽屏才挂（太窄时让位给对话，不挤成两条缝）。
-                final showSidebar = _filesSidebarOpen &&
-                    constraints.maxWidth >= kFilesSidebarMinPanelWidth;
-                if (!showSidebar) return chat;
-                final sidebarWidth = (constraints.maxWidth *
-                        kFilesSidebarWidthFactor)
-                    .clamp(kFilesSidebarMinWidth, kFilesSidebarMaxWidth);
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: chat),
-                    const VerticalDivider(width: 1),
-                    SizedBox(
-                      width: sidebarWidth,
-                      child: SessionFilesView(
-                        key: ValueKey('files-sidebar-${session.id}'),
-                        sandbox: session.sandbox,
-                        showCodeFiles: showCodeFiles,
-                        embedded: true,
-                        onBack: () =>
-                            setState(() => _filesSidebarOpen = false),
-                        onStage: (path) =>
-                            _inputKey.currentState?.stagePaths([path]),
-                        onCountChanged: controller.setProducedFileCount,
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final chat = Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 800),
+                      child: ListView.builder(
+                        controller: _scroll,
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                        itemCount: messages.length + (live ? 1 : 0),
+                        itemBuilder: (context, index) {
+                          if (index >= messages.length) {
+                            return _LiveStream(controller: controller);
+                          }
+                          Widget bubble(SessionMessage message) {
+                            final globalIndex = session.messages.indexOf(message);
+                            final isLastUser = globalIndex == lastUserIndex;
+                            // assistant 卡的「本轮耗时」= 接收时间 − 本轮起始 user 的发送时间。
+                            final turnUserAt = message.role == MessageRole.assistant
+                                ? _turnUserAt(session.messages, globalIndex)
+                                : null;
+                            return Padding(
+                              key: isLastUser ? _lastUserKey : null,
+                              padding: const EdgeInsets.only(bottom: 16),
+                              child: MessageBubble(
+                                projectRoot:
+                                    context
+                                        .read<AppState>()
+                                        .projectById(session.projectId)
+                                        ?.sandbox ??
+                                    session.sandbox,
+                                message: message,
+                                isLastUser: isLastUser,
+                                turnUserAt: turnUserAt,
+                                onEdit: () => _editLastUser(context, session),
+                                onDelete: () async {
+                                  final shared = widget.taskId != null && message.taskId == null;
+                                  final ok = await confirmDelete(
+                                    context,
+                                    shared ? '所有任务共用的这条预置消息' : '这条消息',
+                                  );
+                                  if (!ok) return;
+                                  SessionOps.deleteMessage(session, globalIndex);
+                                  await controller.save();
+                                  if (mounted) setState(() {});
+                                },
+                              ),
+                            );
+                          }
+
+                          final row = messages[index];
+                          if (row.length > 1) {
+                            return ExecutionSummary(
+                              key: ObjectKey(row.first),
+                              messages: row,
+                              bubble: bubble,
+                            );
+                          }
+                          return bubble(row.single);
+                        },
                       ),
                     ),
-                  ],
-                );
-              },
+                  );
+                  // 资源边栏：宽屏才挂（太窄时让位给对话，不挤成两条缝）。
+                  final showSidebar =
+                      _filesSidebarOpen && constraints.maxWidth >= kFilesSidebarMinPanelWidth;
+                  if (!showSidebar) return chat;
+                  final sidebarWidth = (constraints.maxWidth * kFilesSidebarWidthFactor).clamp(
+                    kFilesSidebarMinWidth,
+                    kFilesSidebarMaxWidth,
+                  );
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: chat),
+                      const VerticalDivider(width: 1),
+                      SizedBox(
+                        width: sidebarWidth,
+                        child: SessionFilesView(
+                          key: ValueKey('files-sidebar-${session.id}'),
+                          sandbox: session.sandbox,
+                          showCodeFiles: showCodeFiles,
+                          embedded: true,
+                          onBack: () => setState(() => _filesSidebarOpen = false),
+                          onStage: (path) => _inputKey.currentState?.stagePaths([path]),
+                          onCountChanged: controller.setProducedFileCount,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
-          ),
           if (controller.error != null || controller.notice != null)
             _StatusBar(
               text: controller.error ?? controller.notice!,
@@ -3684,9 +4073,7 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
               // which already contains the salvaged (incomplete) answer, so the
               // model continues from where it stopped instead of starting over.
               // 任务已完成时不提供（否则绕过发送锁）。
-              onRetry: controller.error != null &&
-                      !controller.isRunning &&
-                      !taskDone
+              onRetry: controller.error != null && !controller.isRunning && !taskDone
                   ? () async {
                       // 重发的还是那轮对话：同样要先过清理/删除的提级确认。
                       if (!await _confirmShellEscalationForResend()) return;
@@ -3698,64 +4085,63 @@ class _SessionChatPanelState extends State<SessionChatPanel> {
           SessionExtensionsNotice(session: session),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: InputArea(
-              key: _inputKey,
-              skillsRoot: session.toolCallsLimit != 0 &&
-                      controller.activeProvider.specFor(session.model)?.toolCall != false
-                  ? context.read<AppState>().paths.skillsDir : null,
-              enabledSkills: session.skills,
-              running: controller.isRunning,
-              // 任务勾了「完成」→ 锁定发送；取消勾选立即恢复。
-              sendLocked: taskDone,
-              // 输入栏「扩展 n」胶囊（本会话启用的扩展 + 会话级临时停用）。
-              afterMode: SessionExtensionsPill(session: session),
-              lockedHint: taskDone
-                  ? '任务已完成：取消「完成」后才能继续发送'
-                  : null,
-              onSend: (text, attachments) async {
-                if (taskDone) return false;
-                // 清理/删除类任务且 shell 未登记命令还是 2 级 → 先红色警告；
-                // 点「取消」则不发送（草稿保留在输入框）。
-                final proceed = await confirmShellEscalationIfNeeded(
-                  context,
-                  text: text,
-                  config: context.read<AppState>().config,
-                );
-                if (!proceed || !mounted) return false;
-                controller.send(
-                  text,
-                  attachments: attachments,
-                  taskId: widget.taskId,
-                );
-                return true;
-              },
-              onStop: controller.stop,
-              mode: session.mode,
-              onModeChanged: (value) => controller.setMode(value),
-              maxAttachmentBytes:
-                  context.watch<AppState>().config.maxAttachmentBytes,
-              maxFileAttachmentBytes:
-                  context.watch<AppState>().config.maxFileAttachmentBytes,
-              webSearchAvailable: session.tools.contains('web_search'),
-              webSearchEnabled: session.webSearchEnabled,
-              onWebSearchChanged: (value) => controller.setWebSearch(value),
-              onCompress: _compressSession,
-              onScrollToRecent: () => _guardedScroll(_scrollToLastUser),
-              onScrollToBottom: () => _guardedScroll(() async => _scrollToBottom()),
-              trailing: widget.mobileLayout
-                  ? null
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _ModelSelector(controller: controller),
-                        const SizedBox(width: 6),
-                        _ReasoningControls(controller: controller),
-                      ],
-                    ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 880),
+                child: InputArea(
+                  key: _inputKey,
+                  skillsRoot:
+                      session.toolCallsLimit != 0 &&
+                          controller.activeProvider.specFor(session.model)?.toolCall != false
+                      ? context.read<AppState>().paths.skillsDir
+                      : null,
+                  enabledSkills: session.skills,
+                  running: controller.isRunning,
+                  // 任务勾了「完成」→ 锁定发送；取消勾选立即恢复。
+                  sendLocked: taskDone,
+                  // 输入栏「扩展 n」胶囊（本会话启用的扩展 + 会话级临时停用）。
+                  afterMode: SessionExtensionsPill(session: session),
+                  lockedHint: taskDone ? '任务已完成：取消「完成」后才能继续发送' : null,
+                  onSend: (text, attachments) async {
+                    if (taskDone) return false;
+                    // 清理/删除类任务且 shell 未登记命令还是 2 级 → 先红色警告；
+                    // 点「取消」则不发送（草稿保留在输入框）。
+                    final proceed = await confirmShellEscalationIfNeeded(
+                      context,
+                      text: text,
+                      config: context.read<AppState>().config,
+                    );
+                    if (!proceed || !mounted) return false;
+                    controller.send(text, attachments: attachments, taskId: widget.taskId);
+                    return true;
+                  },
+                  onStop: controller.stop,
+                  mode: session.mode,
+                  onModeChanged: (value) => controller.setMode(value),
+                  maxAttachmentBytes: context.watch<AppState>().config.maxAttachmentBytes,
+                  maxFileAttachmentBytes: context.watch<AppState>().config.maxFileAttachmentBytes,
+                  webSearchAvailable: session.tools.contains('web_search'),
+                  webSearchEnabled: session.webSearchEnabled,
+                  onWebSearchChanged: (value) => controller.setWebSearch(value),
+                  onCompress: _compressSession,
+                  onScrollToRecent: () => _guardedScroll(_scrollToLastUser),
+                  onScrollToBottom: () => _guardedScroll(() async => _scrollToBottom()),
+                  trailing: widget.mobileLayout
+                      ? null
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _ModelSelector(controller: controller),
+                            const SizedBox(width: 6),
+                            _ReasoningControls(controller: controller),
+                          ],
+                        ),
+                ),
+              ),
             ),
           ),
         ],
-        ),
+      ),
     );
   }
 
@@ -3910,11 +4296,30 @@ class _Header extends StatelessWidget {
     final contextWindow = controller.activeProvider.contextWindowFor(session.model);
     final contextTokens = controller.contextTokens;
     // 累计耗时 = 已落盘的各轮之和 + 正在生成的这一轮（未落盘部分）。
-    final totalDuration =
-        session.totalAssistantDuration + controller.liveRoundElapsed;
+    final totalDuration = session.totalAssistantDuration + controller.liveRoundElapsed;
     final ratio = (contextWindow != null && contextWindow > 0 && contextTokens != null)
         ? (contextTokens / contextWindow).clamp(0.0, 1.0)
         : null;
+    final stats = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        UsageBadge(
+          usage: usage,
+          contextTokens: contextTokens,
+          duration: totalDuration.inSeconds > 0 ? totalDuration : null,
+        ),
+        const SizedBox(width: 12),
+        _ShellLevelIcon(
+          baseLevel: controller.effectiveShellBaseLevel,
+          escalated: controller.shellEscalatedThisTurn,
+        ),
+        const SizedBox(width: 4),
+        Text(
+          '工具 ${session.toolCalls}/${session.toolCallsLimit == 0 ? '禁用' : session.toolCallsLimit}',
+          style: Theme.of(context).textTheme.labelSmall,
+        ),
+      ],
+    );
     final showControls = this.showControls;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -3926,11 +4331,42 @@ class _Header extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    sessionDisplayTitle(session, context.watch<AppState>()),
+                    sessionDisplayTitle(session, context.watch<AppState>(), breadcrumb: true),
                     style: Theme.of(context).textTheme.titleMedium,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
+                ),
+                MenuAnchor(
+                  builder: (context, menu, _) => TextButton.icon(
+                    key: const Key('session-usage'),
+                    onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+                    icon: ratio == null
+                        ? const Icon(Icons.insights, size: 18)
+                        : SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(
+                              value: ratio,
+                              strokeWidth: 3,
+                              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                            ),
+                          ),
+                    label: Text(ratio == null ? '统计' : '${(ratio * 100).round()}%'),
+                  ),
+                  menuChildren: [
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('会话统计', style: Theme.of(context).textTheme.titleSmall),
+                          const SizedBox(height: 8),
+                          if (ratio != null) Text('上下文 $contextTokens / $contextWindow'),
+                          SingleChildScrollView(scrollDirection: Axis.horizontal, child: stats),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
                 // 「资源 n」胶囊：常驻（n=0 不带数字），计数只读缓存、绝不扫盘。
                 if (onShowFiles != null) _FilesPill(controller: controller, onTap: onShowFiles!),
@@ -3945,28 +4381,9 @@ class _Header extends StatelessWidget {
                   ),
               ],
             ),
-            const SizedBox(height: 4),
           ],
-          Row(
-            children: [
-              UsageBadge(
-                usage: usage,
-                contextTokens: contextTokens,
-                duration: totalDuration.inSeconds > 0 ? totalDuration : null,
-              ),
-              const Spacer(),
-              _ShellLevelIcon(
-                baseLevel: controller.effectiveShellBaseLevel,
-                escalated: controller.shellEscalatedThisTurn,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                '工具 ${session.toolCalls}/${session.toolCallsLimit == 0 ? '禁用' : session.toolCallsLimit}',
-                style: Theme.of(context).textTheme.labelSmall,
-              ),
-            ],
-          ),
-          if (ratio != null) ...[
+          if (!showTitleRow) SingleChildScrollView(scrollDirection: Axis.horizontal, child: stats),
+          if (!showTitleRow && ratio != null) ...[
             const SizedBox(height: 6),
             ClipRRect(
               borderRadius: BorderRadius.circular(4),

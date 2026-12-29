@@ -16,7 +16,7 @@ abstract final class AppTheme {
   static const double radiusXLarge = 20;
 
   /// 侧边栏宽度（宽屏布局）。
-  static const double sidebarWidth = 288;
+  static const double sidebarWidth = 280;
 
   static ThemeData light() => _build(Brightness.light);
 
@@ -25,26 +25,30 @@ abstract final class AppTheme {
   static ThemeData _build(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
     final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF5B6CFF),
+      seedColor: const Color(0xFF6366F1),
       brightness: brightness,
     ).copyWith(
-      surface: isDark ? const Color(0xFF121317) : const Color(0xFFFFFFFF),
+      primary: isDark ? const Color(0xFFC4B5FD) : const Color(0xFF5145CD),
+      onPrimary: isDark ? const Color(0xFF25154B) : Colors.white,
+      primaryContainer: isDark ? const Color(0xFF332653) : const Color(0xFFEAE8FF),
+      onPrimaryContainer: isDark ? const Color(0xFFEDE9FE) : const Color(0xFF382C95),
+      surface: isDark ? const Color(0xFF141419) : const Color(0xFFFFFFFF),
       surfaceContainerLowest:
-          isDark ? const Color(0xFF0E0F13) : const Color(0xFFFFFFFF),
+          isDark ? const Color(0xFF202027) : const Color(0xFFFFFFFF),
       surfaceContainerLow:
-          isDark ? const Color(0xFF17181D) : const Color(0xFFF7F8FA),
+          isDark ? const Color(0xFF101014) : const Color(0xFFF7F8FC),
       surfaceContainer:
-          isDark ? const Color(0xFF1D1F25) : const Color(0xFFF1F2F6),
+          isDark ? const Color(0xFF1D1D24) : const Color(0xFFF0F1F6),
       surfaceContainerHigh:
-          isDark ? const Color(0xFF24262E) : const Color(0xFFEAEBF0),
+          isDark ? const Color(0xFF282831) : const Color(0xFFECEEF5),
       surfaceContainerHighest:
-          isDark ? const Color(0xFF2C2F38) : const Color(0xFFE2E4EA),
-      onSurface: isDark ? const Color(0xFFE9EAEE) : const Color(0xFF17181D),
+          isDark ? const Color(0xFF34313F) : const Color(0xFFE2E4EA),
+      onSurface: isDark ? const Color(0xFFEDEDF2) : const Color(0xFF101014),
       onSurfaceVariant:
-          isDark ? const Color(0xFF9EA2AE) : const Color(0xFF5A5F6D),
+          isDark ? const Color(0xFFA0A0B2) : const Color(0xFF646B7C),
       outline: isDark ? const Color(0xFF3A3D47) : const Color(0xFFC9CCD6),
       outlineVariant:
-          isDark ? const Color(0xFF262830) : const Color(0xFFE4E6EC),
+          isDark ? const Color(0xFF2C2C36) : const Color(0xFFE5E7EF),
     );
 
     final base = ThemeData(
@@ -99,8 +103,8 @@ abstract final class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusMedium),
         ),
-        selectedTileColor: scheme.primary.withValues(alpha: 0.10),
-        selectedColor: scheme.onSurface,
+        selectedTileColor: scheme.primaryContainer,
+        selectedColor: scheme.primary,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
@@ -174,7 +178,7 @@ abstract final class AppTheme {
       tooltipTheme: TooltipThemeData(
         waitDuration: const Duration(milliseconds: 500),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF2C2F38) : const Color(0xFF2A2D36),
+          color: isDark ? const Color(0xFF34313F) : const Color(0xFF2A2D36),
           borderRadius: BorderRadius.circular(radiusSmall),
         ),
         textStyle: text.labelSmall?.copyWith(color: Colors.white),

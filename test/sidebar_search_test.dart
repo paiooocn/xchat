@@ -71,7 +71,15 @@ Future<void> pumpHome(WidgetTester tester, AppState state) async {
   await tester.pump(const Duration(milliseconds: 50));
 }
 
+Future<void> openSearch(WidgetTester tester) async {
+  if (find.byKey(const Key('sidebar-search')).evaluate().isEmpty) {
+    await tester.tap(find.byKey(const Key('sidebar-toggle-search')));
+    await tester.pumpAndSettle();
+  }
+}
+
 Future<void> search(WidgetTester tester, String text) async {
+  await openSearch(tester);
   await tester.enterText(find.byKey(const Key('sidebar-search')), text);
   await tester.pumpAndSettle();
 }
@@ -98,12 +106,13 @@ void main() {
     final state = (await tester.runAsync(buildState))!;
     await pumpHome(tester, state);
 
-    expect(find.byKey(const Key('sidebar-search')), findsOneWidget);
+    expect(find.byKey(const Key('sidebar-search')), findsNothing);
+    expect(find.widgetWithText(FilterChip, 't-alpha'), findsOneWidget);
     // 项目名与全局会话标题默认可见。
     expect(find.text('Alpha'), findsOneWidget);
     expect(find.text('Beta'), findsOneWidget);
     expect(find.text('GlobalOne'), findsOneWidget);
-    // 标签既在筛选 chips 里，也在项目行 badge 里。
+    // 筛选浮层关闭时，项目行仍显示标签。
     expect(find.text('t-alpha'), findsWidgets);
     expect(find.text('t-beta'), findsWidgets);
   });
@@ -170,7 +179,8 @@ void main() {
       't-new',
     );
     await tester.tap(find.text('确定'));
-    await pumpUntilFound(tester, find.widgetWithText(FilterChip, 't-new'));
+    await pumpUntilFound(tester, find.descendant(of: find.byType(ExpansionTile), matching: find.text('t-new')));
+    await tester.pumpAndSettle();
 
     // 新标签同时出现在筛选 chip 与项目行 badge 上。
     expect(find.widgetWithText(FilterChip, 't-new'), findsOneWidget);
@@ -181,6 +191,8 @@ void main() {
     final state = (await tester.runAsync(buildState))!;
     await pumpHome(tester, state);
 
+    await tester.ensureVisible(find.widgetWithText(FilterChip, 't-gamma'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilterChip, 't-gamma'));
     await tester.pumpAndSettle();
 
@@ -189,9 +201,18 @@ void main() {
     // 无标签的全局会话被筛掉。
     expect(find.widgetWithText(ListTile, 'LooseOne'), findsNothing);
 
-    // 展开项目：靠继承命中的会话仍在项目分组里（而不是变成孤儿）。
-    await tester.tap(find.widgetWithText(ExpansionTile, 'Gamma'));
+    await search(tester, 'Alpha');
+    await tester.tap(find.byKey(const Key('sidebar-toggle-search')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sidebar-search')), findsNothing);
+    expect(find.widgetWithText(ExpansionTile, 'Gamma'), findsOneWidget);
+    expect(find.widgetWithText(ExpansionTile, 'Alpha'), findsNothing);
+    // 展开项目：靠继承命中的会话仍在项目分组里（而不是变成孤儿）。
+    final gamma = find.widgetWithText(ExpansionTile, 'Gamma');
+    expect(find.descendant(of: gamma, matching: find.byKey(const ValueKey('folder-closed'))), findsOneWidget);
+    await tester.tap(find.text('Gamma'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: gamma, matching: find.byKey(const ValueKey('folder-open'))), findsOneWidget);
     expect(find.widgetWithText(ListTile, 'PlainInGamma'), findsOneWidget);
     expect(find.byIcon(Icons.folder_off_outlined), findsNothing);
 
@@ -214,6 +235,7 @@ void main() {
     final state = (await tester.runAsync(buildState))!;
     await pumpHome(tester, state);
 
+    await openSearch(tester);
     final decoration = tester
         .widget<TextField>(find.byKey(const Key('sidebar-search')))
         .decoration!;
@@ -256,6 +278,7 @@ void main() {
     final state = (await tester.runAsync(buildState))!;
     await pumpHome(tester, state);
 
+    await openSearch(tester);
     await tester.tap(
       find.descendant(
         of: find.byKey(const Key('sidebar-search')),
@@ -283,6 +306,8 @@ void main() {
     await pumpHome(tester, state);
 
     final chip = find.widgetWithText(FilterChip, 't-gamma');
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
     await tester.tap(chip);
     await tester.pumpAndSettle();
 
@@ -296,6 +321,8 @@ void main() {
     );
     // 仍然是有效的筛选（再点一次取消）。
     expect(find.widgetWithText(ExpansionTile, 'Alpha'), findsNothing);
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
     await tester.tap(chip);
     await tester.pumpAndSettle();
     expect(find.widgetWithText(ExpansionTile, 'Alpha'), findsOneWidget);

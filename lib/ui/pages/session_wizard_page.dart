@@ -22,7 +22,9 @@ import 'skills_page.dart';
 /// never donates its name as the session title — an empty title is auto-named
 /// by the session's own model after the first turn.
 class SessionWizardPage extends StatefulWidget {
-  const SessionWizardPage({super.key, this.initialProjectId});
+  const SessionWizardPage({super.key, this.initialProjectId, this.initialTemplate});
+
+  final SessionTemplate? initialTemplate;
 
   /// Pre-selected project (its sandbox is inherited by the new session).
   final String? initialProjectId;
@@ -83,6 +85,7 @@ class _SessionWizardPageState extends State<SessionWizardPage> {
     super.initState();
     _projectId = widget.initialProjectId;
     _applyDefaults();
+    if (widget.initialTemplate case final template?) _applyTemplate(template);
     // 带着项目进来时，若该项目有提示词则默认启用。
     final initial = _projectId == null
         ? null

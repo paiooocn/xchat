@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'core/app_brand.dart';
 import 'state/app_state.dart';
@@ -7,7 +8,9 @@ import 'ui/pages/home_page.dart';
 import 'ui/theme/app_theme.dart';
 
 class XChatApp extends StatelessWidget {
-  const XChatApp({super.key});
+  const XChatApp({super.key, this.customFrame = false});
+
+  final bool customFrame;
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +36,27 @@ class XChatApp extends StatelessWidget {
       // the keyboard), avoiding a gap above it.
       builder: (context, child) {
         if (child == null) return const SizedBox.shrink();
+        if (customFrame) {
+          final theme = Theme.of(context);
+          return VirtualWindowFrame(
+            child: Material(
+              color: theme.colorScheme.surface,
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: kWindowCaptionHeight,
+                    child: WindowCaption(
+                      title: const Text(kAppBrandName),
+                      backgroundColor: theme.colorScheme.surfaceContainerLow,
+                      brightness: theme.brightness,
+                    ),
+                  ),
+                  Expanded(child: child),
+                ],
+              ),
+            ),
+          );
+        }
         final media = MediaQuery.of(context);
         final top = media.padding.top;
         final bottom = media.padding.bottom;

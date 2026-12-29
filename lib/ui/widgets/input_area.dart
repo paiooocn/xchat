@@ -144,6 +144,7 @@ class InputAreaState extends State<InputArea> {
   void initState() {
     super.initState();
     _controller.addListener(_onTextChanged);
+    _focus.addListener(() => setState(() {}));
   }
 
   @override
@@ -267,11 +268,12 @@ class InputAreaState extends State<InputArea> {
         ? _lockedMessage
         : (isTouchPlatform ? '点击 [发送] 按钮发送，Enter 换行' : widget.hint);
 
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLowest,
         borderRadius: BorderRadius.circular(AppTheme.radiusLarge),
-        border: Border.all(color: scheme.outlineVariant),
+        border: Border.all(color: _focus.hasFocus ? scheme.primary.withValues(alpha: 0.52) : scheme.outlineVariant),
         boxShadow: widget.compact
             ? null
             : [
@@ -341,7 +343,7 @@ class InputAreaState extends State<InputArea> {
                 child: TextField(
                   controller: _controller,
                   focusNode: _focus,
-                  minLines: 1,
+                  minLines: widget.compact || isTouchPlatform ? 1 : 2,
                   maxLines: 8,
                   textInputAction: TextInputAction.newline,
                   keyboardType: TextInputType.multiline,
@@ -395,7 +397,7 @@ class InputAreaState extends State<InputArea> {
               ),
             ),
           ],
-          Divider(height: 1, color: scheme.outlineVariant),
+
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
             child: Row(
@@ -432,26 +434,36 @@ class InputAreaState extends State<InputArea> {
                     ),
                   ),
                 ),
-                if (widget.onScrollToRecent != null)
-                  IconButton(
-                    onPressed: widget.onScrollToRecent,
-                    tooltip: '回到最近消息',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.vertical_align_top),
-                  ),
-                if (widget.onScrollToBottom != null)
-                  IconButton(
-                    onPressed: widget.onScrollToBottom,
-                    tooltip: '回到底部',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.vertical_align_bottom),
-                  ),
-                if (widget.onCompress != null)
-                  IconButton(
-                    onPressed: widget.running ? null : widget.onCompress,
-                    tooltip: '压缩会话',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.compress),
+                if (widget.onScrollToRecent != null ||
+                    widget.onScrollToBottom != null ||
+                    widget.onCompress != null)
+                  MenuAnchor(
+                    builder: (context, menu, _) => IconButton(
+                      tooltip: '会话操作',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.more_horiz),
+                      onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+                    ),
+                    menuChildren: [
+                      if (widget.onScrollToRecent != null)
+                        MenuItemButton(
+                          onPressed: widget.onScrollToRecent,
+                          leadingIcon: const Icon(Icons.vertical_align_top),
+                          child: const Text('回到最近消息'),
+                        ),
+                      if (widget.onScrollToBottom != null)
+                        MenuItemButton(
+                          onPressed: widget.onScrollToBottom,
+                          leadingIcon: const Icon(Icons.vertical_align_bottom),
+                          child: const Text('回到底部'),
+                        ),
+                      if (widget.onCompress != null)
+                        MenuItemButton(
+                          onPressed: widget.running ? null : widget.onCompress,
+                          leadingIcon: const Icon(Icons.compress),
+                          child: const Text('压缩会话'),
+                        ),
+                    ],
                   ),
                 if (widget.trailing != null) ...[
                   const SizedBox(width: 4),
@@ -589,7 +601,7 @@ class ToolbarPill extends StatelessWidget {
   }
 }
 
-/// 发送 / 停止按钮：圆角方块，跟随参考图的箭头造型。
+/// 圆形发送 / 停止按钮。
 class _RoundActionButton extends StatelessWidget {
   const _RoundActionButton({
     required this.icon,
@@ -617,10 +629,10 @@ class _RoundActionButton extends StatelessWidget {
       message: tooltip,
       child: Material(
         color: background,
-        borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+        borderRadius: BorderRadius.circular(18),
         child: InkWell(
           onTap: onPressed,
-          borderRadius: BorderRadius.circular(AppTheme.radiusMedium),
+          borderRadius: BorderRadius.circular(18),
           child: SizedBox(
             width: 36,
             height: 36,

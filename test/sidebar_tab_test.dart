@@ -10,6 +10,7 @@ import 'package:xchat/data/index_repository.dart';
 import 'package:xchat/data/project_repository.dart';
 import 'package:xchat/data/session_repository.dart';
 import 'package:xchat/data/template_repository.dart';
+import 'package:xchat/models/session_template.dart';
 import 'package:xchat/state/app_state.dart';
 import 'package:xchat/ui/pages/home_page.dart';
 import 'helpers/test_theme.dart';
@@ -65,6 +66,26 @@ Future<bool> pumpUntilFound(
 }
 
 void main() {
+  testWidgets('滚动模板列表时管理入口固定在顶部且可打开', (tester) async {
+    final state = (await tester.runAsync(buildState))!;
+    state.templates = List.generate(30, (i) => SessionTemplate(id: 't$i', name: '模板 $i'));
+    await pumpHome(tester, state);
+    await tester.tap(find.byTooltip('模板'));
+    await tester.pumpAndSettle();
+    final manage = find.text('管理会话模板');
+    final position = tester.getTopLeft(manage);
+    final first = find.text('模板 0');
+    expect(position.dy, lessThan(tester.getTopLeft(first).dy));
+    await tester.drag(find.byKey(const Key('session-template-list')), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(first.hitTestable(), findsNothing);
+    expect(tester.getTopLeft(manage), position);
+    await tester.tap(manage);
+    await tester.pumpAndSettle();
+    expect(find.text('会话模板'), findsOneWidget);
+  });
+
+
   testWidgets('侧栏有「会话」「笔记」两个 Tab', (tester) async {
     final state = (await tester.runAsync(buildState))!;
     await pumpHome(tester, state);
@@ -88,14 +109,18 @@ void main() {
     expect(find.text('全局会话'), findsNothing);
   });
 
-  testWidgets('侧栏不再有「新建会话」文字行', (tester) async {
+  testWidgets('侧栏固定底部设置和工作区切换', (tester) async {
     final state = (await tester.runAsync(buildState))!;
     await pumpHome(tester, state);
 
-    expect(find.text('新建会话'), findsNothing);
+    expect(find.text('新建会话'), findsOneWidget);
+    final settings = tester.getCenter(find.text('设置'));
+    expect(tester.getCenter(find.text('会话')).dx, greaterThan(settings.dx));
+    expect(tester.getCenter(find.text('笔记')).dy, closeTo(settings.dy, 2));
+    expect(settings.dy, greaterThan(tester.getCenter(find.text('项目')).dy));
   });
 
-  testWidgets('顶行：刷新与新建按钮都在，新建在刷新右侧', (tester) async {
+  testWidgets('新建会话位于刷新下方', (tester) async {
     final state = (await tester.runAsync(buildState))!;
     await pumpHome(tester, state);
 
@@ -104,9 +129,9 @@ void main() {
     expect(refresh, findsOneWidget);
     expect(create, findsOneWidget);
 
-    final refreshX = tester.getCenter(refresh).dx;
-    final createX = tester.getCenter(create).dx;
-    expect(createX, greaterThan(refreshX));
+    final refreshY = tester.getCenter(refresh).dy;
+    final createY = tester.getCenter(create).dy;
+    expect(createY, greaterThan(refreshY));
   });
 
   testWidgets('笔记 Tab：刷新/新建按钮换成笔记语义', (tester) async {
@@ -119,6 +144,16 @@ void main() {
     expect(find.byTooltip('刷新笔记列表'), findsOneWidget);
     expect(find.byTooltip('新建笔记'), findsOneWidget);
     expect(find.byTooltip('刷新会话列表'), findsNothing);
+  });
+
+  testWidgets('没有模型服务也能打开笔记', (tester) async {
+    final state = (await tester.runAsync(buildState))!;
+    state.config.providers = [];
+    await pumpHome(tester, state);
+    await tester.tap(find.text('笔记'));
+    await tester.pumpAndSettle();
+    expect(find.text('未配置模型'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('笔记 Tab 的「＋新建」建一篇笔记并打开', (tester) async {

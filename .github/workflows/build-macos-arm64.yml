@@ -21,7 +21,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify existing release for macOS backfill
         id: target
@@ -44,7 +44,7 @@ jobs:
           xcodebuild -version
           bash dist/build_macos.sh arm64
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: xchat-macos-arm64
           path: |
@@ -54,7 +54,7 @@ jobs:
 
       - name: Attach to GitHub release
         if: github.event_name == 'push' && github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/xchat-v*-macos-arm64.zip
@@ -79,8 +79,8 @@ jobs:
       group: gitcode-release-${{ needs.build-macos.outputs.backfill || inputs.gitcode_tag }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: xchat-macos-arm64
           path: out

@@ -118,8 +118,8 @@ class _NoteAiPanelState extends State<NoteAiPanel> {
   Future<void> _run(NoteAiAction action, {String? extra}) async {
     if (_busy) return;
     final state = context.read<AppState>();
-    final (provider, model) = state.appFeatureTarget;
-    if (!isProviderConfigured(provider)) {
+    final target = state.config.providers.isEmpty ? null : state.appFeatureTarget;
+    if (target == null || !isProviderConfigured(target.$1)) {
       setState(() {
         _messages.add(NoteAiMessage(
           role: 'assistant',
@@ -130,6 +130,7 @@ class _NoteAiPanelState extends State<NoteAiPanel> {
       _scrollToEnd();
       return;
     }
+    final (provider, model) = target;
     if (action.mode == NoteAiMode.rewrite && !_hasSelection) {
       setState(() {
         _messages.add(NoteAiMessage(
@@ -284,7 +285,7 @@ class _NoteAiPanelState extends State<NoteAiPanel> {
   Widget _expanded(BuildContext context) {
     final theme = Theme.of(context);
     final state = context.watch<AppState>();
-    final (provider, model) = state.appFeatureTarget;
+    final target = state.config.providers.isEmpty ? null : state.appFeatureTarget;
     return Container(
       width: widget.sheet ? double.infinity : 320,
       color: theme.colorScheme.surfaceContainerLow,
@@ -297,7 +298,9 @@ class _NoteAiPanelState extends State<NoteAiPanel> {
               children: [
                 Expanded(
                   child: Text(
-                    provider.name.isEmpty ? '未配置模型' : '${provider.name} · $model',
+                    target == null || target.$1.name.isEmpty
+                        ? '未配置模型'
+                        : '${target.$1.name} · ${target.$2}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelMedium,
