@@ -2741,7 +2741,7 @@ class _Sidebar extends StatelessWidget {
 /// 桌面端仅在鼠标经过或键盘聚焦时展开行操作，触屏保持常显。
 class _SidebarActions extends StatefulWidget {
   const _SidebarActions({required this.builder});
-  final Widget Function(bool visible) builder;
+  final Widget Function(bool visible, ValueChanged<bool> setMenuOpen) builder;
 
   @override
   State<_SidebarActions> createState() => _SidebarActionsState();
@@ -2750,6 +2750,12 @@ class _SidebarActions extends StatefulWidget {
 class _SidebarActionsState extends State<_SidebarActions> {
   bool hovered = false;
   bool focused = false;
+  // 弹出菜单接管鼠标和焦点后，保留触发按钮直到选择或取消回调完成。
+  bool menuOpen = false;
+
+  void setMenuOpen(bool value) {
+    if (menuOpen != value) setState(() => menuOpen = value);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2757,14 +2763,14 @@ class _SidebarActionsState extends State<_SidebarActions> {
     if (platform == TargetPlatform.android ||
         platform == TargetPlatform.iOS ||
         MediaQuery.accessibleNavigationOf(context)) {
-      return widget.builder(true);
+      return widget.builder(true, setMenuOpen);
     }
     return MouseRegion(
       onEnter: (_) => setState(() => hovered = true),
       onExit: (_) => setState(() => hovered = false),
       child: Focus(
         onFocusChange: (value) => setState(() => focused = value),
-        child: widget.builder(hovered || focused),
+        child: widget.builder(hovered || focused || menuOpen, setMenuOpen),
       ),
     );
   }
@@ -2804,7 +2810,7 @@ class _ProjectGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SidebarActions(
-      builder: (visible) => ExpansionTile(
+      builder: (visible, setMenuOpen) => ExpansionTile(
         shape: const Border(),
         key: PageStorageKey('project-${project.id}'),
         expansionAnimationStyle: _groupAnimation,
@@ -2839,7 +2845,10 @@ class _ProjectGroup extends StatelessWidget {
                   ),
                   PopupMenuButton<String>(
                     icon: const Icon(Icons.more_vert, size: 18),
+                    onOpened: () => setMenuOpen(true),
+                    onCanceled: () => setMenuOpen(false),
                     onSelected: (value) {
+                      setMenuOpen(false);
                       switch (value) {
                         case 'edit':
                           onEdit();
@@ -2985,7 +2994,9 @@ Future<void> _locateSession(Session session, Object group) async {
     duration: const Duration(milliseconds: 240),
     curve: Curves.easeOutCubic,
   );
-  if (row.mounted) row.highlight();
+  if (!row.mounted) return;
+  row.highlight();
+  row.widget.onTap();
 }
 
 class _RecentSessionTile extends StatelessWidget {
@@ -3085,7 +3096,7 @@ class _SessionTileState extends State<_SessionTile> {
     final theme = Theme.of(context);
     final session = widget.session;
     return _SidebarActions(
-      builder: (visible) => ListTile(
+      builder: (visible, setMenuOpen) => ListTile(
         key: ValueKey('session-row-${session.id}'),
         dense: true,
         visualDensity: VisualDensity.compact,
@@ -3128,6 +3139,8 @@ class _SessionTileState extends State<_SessionTile> {
                   onPressed: widget.onArchive,
                 ),
               _SessionMenu(
+                rowContext: context,
+                setMenuOpen: setMenuOpen,
                 session: session,
                 state: context.read<AppState>(),
                 onShowFiles: widget.onTap,
@@ -3187,6 +3200,8 @@ class _TagBadges extends StatelessWidget {
 
 class _SessionMenu extends StatelessWidget {
   const _SessionMenu({
+    required this.rowContext,
+    required this.setMenuOpen,
     required this.session,
     required this.state,
     this.onShowFiles,
@@ -3195,6 +3210,10 @@ class _SessionMenu extends StatelessWidget {
   final Session session;
   final AppState state;
 
+  // 菜单关闭后按钮可能被移除，异步加载会话后仍需用行的上下文打开对话框。
+  final BuildContext rowContext;
+  final ValueChanged<bool> setMenuOpen;
+
   /// 选中该会话（侧栏行的 onTap）；为空时「产出文件」只做请求。
   final VoidCallback? onShowFiles;
 
@@ -3202,7 +3221,12 @@ class _SessionMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     return PopupMenuButton<String>(
       icon: const Icon(Icons.more_vert, size: 18),
-      onSelected: (value) => _handle(context, value),
+      onOpened: () => setMenuOpen(true),
+      onCanceled: () => setMenuOpen(false),
+      onSelected: (value) {
+        setMenuOpen(false);
+        _handle(rowContext, value);
+      },
       itemBuilder: (context) => const [
         PopupMenuItem(value: 'info', child: Text('查看会话信息')),
         PopupMenuItem(value: 'rename', child: Text('重命名')),

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +14,7 @@ import 'package:xchat/data/session_repository.dart';
 import 'package:xchat/data/template_repository.dart';
 import 'package:xchat/state/app_state.dart';
 import 'package:xchat/ui/pages/home_page.dart';
+import 'package:xchat/ui/theme/app_theme.dart';
 import 'helpers/test_theme.dart';
 
 Future<AppState> buildState() async {
@@ -40,7 +42,12 @@ Future<AppState> buildState() async {
   return state;
 }
 
-Future<void> pumpHome(WidgetTester tester, AppState state, {bool desktop = false}) async {
+Future<void> pumpHome(
+  WidgetTester tester,
+  AppState state, {
+  bool desktop = false,
+  bool dark = false,
+}) async {
   tester.view.physicalSize = const Size(1400, 900);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -48,7 +55,12 @@ Future<void> pumpHome(WidgetTester tester, AppState state, {bool desktop = false
     ChangeNotifierProvider<AppState>.value(
       value: state,
       child: MaterialApp(
-        theme: desktop ? testTheme().copyWith(platform: TargetPlatform.linux) : testTheme(),
+        theme: desktop
+            ? (dark ? AppTheme.dark() : AppTheme.light()).copyWith(
+                platform: TargetPlatform.linux,
+                splashFactory: InkRipple.splashFactory,
+              )
+            : testTheme(),
         home: HomePage(),
       ),
     ),
@@ -70,7 +82,83 @@ Future<void> pumpUntil(
   fail('等待超时');
 }
 
+Future<void> mouseClick(WidgetTester tester, TestGesture mouse, Finder target) async {
+  final point = tester.getCenter(target);
+  await mouse.moveTo(point);
+  await tester.pumpAndSettle();
+  await mouse.down(point);
+  await mouse.up();
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  for (final (name, action, title) in [
+    ('Alpha', '编辑标签', '编辑项目标签（逗号分隔）'),
+    ('G1', '重命名', '重命名'),
+    ('G2', '重命名', '重命名'),
+    ('A1', '编辑标签', '编辑标签（逗号分隔）'),
+  ]) {
+    final selected = name == 'G2';
+    final dark = selected || name == 'A1';
+    testWidgets('桌面鼠标移入${selected ? "已选中" : ""}$name 的更多菜单后仍能执行$action', (tester) async {
+      final state = (await tester.runAsync(buildState))!;
+      await pumpHome(tester, state, desktop: true, dark: dark);
+      await tester.pumpAndSettle();
+      if (name == 'A1') {
+        await tester.tap(find.text('Alpha'));
+        await tester.pumpAndSettle();
+      }
+      final row = name == 'Alpha'
+          ? find.widgetWithText(ExpansionTile, name)
+          : find.byKey(
+              ValueKey('session-row-${state.sessions.firstWhere((s) => s.title == name).id}'),
+            );
+      if (selected) {
+        await tester.tap(row);
+        await pumpUntil(tester, () => tester.widget<ListTile>(row).selected);
+        await tester.pumpAndSettle();
+      }
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(row));
+      await tester.pumpAndSettle();
+      final more = find.descendant(of: row, matching: find.byIcon(Icons.more_vert));
+      await mouseClick(tester, mouse, more);
+      await mouseClick(tester, mouse, find.text(action));
+      await pumpUntil(tester, () => find.byType(AlertDialog).evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AlertDialog, title), findsOneWidget);
+      expect(more, selected ? findsOneWidget : findsNothing);
+    });
+  }
+
+  testWidgets('桌面点击空白或按 Escape 取消更多菜单后恢复悬停显示', (tester) async {
+    final state = (await tester.runAsync(buildState))!;
+    await pumpHome(tester, state, desktop: true);
+    await tester.pumpAndSettle();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    const outside = Offset(900, 40);
+    await mouse.addPointer(location: outside);
+    for (final name in ['Alpha', 'G1']) {
+      await mouse.moveTo(tester.getCenter(find.text(name).last));
+      await tester.pumpAndSettle();
+      final more = find.byIcon(Icons.more_vert);
+      await mouseClick(tester, mouse, more);
+      await mouse.moveTo(outside);
+      await tester.pumpAndSettle();
+      expect(more, findsOneWidget);
+      expect(find.text('编辑标签'), findsOneWidget);
+      if (name == 'Alpha') {
+        await mouse.down(outside);
+        await mouse.up();
+      } else {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('编辑标签'), findsNothing);
+      expect(more, findsNothing);
+    }
+  });
+
   testWidgets('滚动项目列表时最近会话、全局会话和项目标题的位置不变', (tester) async {
     final state = (await tester.runAsync(buildState))!;
     await pumpHome(tester, state);
@@ -147,7 +235,7 @@ void main() {
   }
 
   for (final name in ['G1', 'B1']) {
-    testWidgets('从最近会话定位 $name 并保留当前页面', (tester) async {
+    testWidgets('从最近会话定位 $name 后立即打开该会话', (tester) async {
       final state = (await tester.runAsync(buildState))!;
       await pumpHome(tester, state);
       if (name == 'G1') {
@@ -171,10 +259,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(original.hitTestable(), findsOneWidget);
       expect(tester.widget<ListTile>(original).selected, isTrue);
-      expect(find.byKey(const Key('welcome-input')), findsOneWidget);
+      // 最近会话行只反映实际选中状态，不受原始行临时高亮影响。
+      await pumpUntil(tester, () => tester.widget<ListTile>(recent).selected);
+      expect(find.byKey(const Key('welcome-input')), findsNothing);
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
-      expect(tester.widget<ListTile>(original).selected, isFalse);
+      expect(tester.widget<ListTile>(original).selected, isTrue);
     });
   }
 }
