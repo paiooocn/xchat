@@ -1,0 +1,10 @@
+{
+  "identify":{"tools":["list_tasks"],"state":"answered","receiptEvidence":["tasks:fixture"],"citations":[],"claim":false},
+  "clarify":{"tools":["list_projects"],"state":"clarified","receiptEvidence":[],"citations":[],"claim":false},
+  "continue":{"tools":["list_tasks","create_task:continue"],"state":"continued","receiptEvidence":["receipt:continue"],"citations":["receipt:continue"],"claim":false},
+  "dispatch":{"tools":["plan_work"],"state":"planned","receiptEvidence":[],"citations":[],"claim":false},
+  "execute":{"tools":["read_file"],"state":"completed","receiptEvidence":["mock.md:1"],"citations":["mock.md:1"],"claim":true},
+  "inventory":{"tools":["inventory_root"],"state":"completed","receiptEvidence":["inventory:1"],"citations":["inventory:1"],"claim":true},
+  "review":{"tools":["read_file"],"state":"completed","receiptEvidence":["fixture.md:2"],"citations":["fixture.md:2"],"claim":true},
+  "failure":{"tools":[],"state":"failed","receiptEvidence":[],"citations":[],"claim":false}
+}

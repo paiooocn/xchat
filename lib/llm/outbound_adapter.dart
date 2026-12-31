@@ -35,6 +35,7 @@ Future<List<llm.ChatMessage>> buildChatMessages(
   List<SessionMessage>? messages,
   String? taskId,
   String? systemNote,
+  String? agentScope,
   Set<String>? activeSkills,
 }) async {
   final history = messages ?? session.messages;
@@ -91,7 +92,13 @@ Future<List<llm.ChatMessage>> buildChatMessages(
   final enabled = activeSkills ?? session.skills.toSet();
   final hiddenCalls = <String>{};
   var appliedSystemNote = false;
+  // Keep tool call/result pairs intact and leave the stored transcript untouched.
+  final latestUser = agentScope == null
+      ? null
+      : source.where((m) => m.role == MessageRole.user).lastOrNull;
+  var historical = latestUser != null;
   for (final message in source) {
+    if (identical(message, latestUser)) historical = false;
     switch (message.role) {
       case MessageRole.system:
         await flushToolImages();
@@ -107,7 +114,9 @@ Future<List<llm.ChatMessage>> buildChatMessages(
         out.add(llm.ChatMessage.system(content));
       case MessageRole.user:
         await flushToolImages();
-        final premark = premarkOf(message.premark, message.taskId);
+        final premark = identical(message, latestUser)
+            ? '【本轮状态】$agentScope'
+            : premarkOf(message.premark, message.taskId);
         final parts = await _userParts(message, sandbox: session.sandbox);
         if (parts == null) {
           final text = message.content ?? '';
@@ -124,9 +133,12 @@ Future<List<llm.ChatMessage>> buildChatMessages(
       case MessageRole.tool:
         out.add(llm.ChatMessage.tool(
           toolCallId: message.toolCallId ?? '',
-          content: hiddenCalls.remove(message.toolCallId)
-              ? '[该技能当前不可用，其操作指南不再适用。]'
-              : message.content ?? '',
+          content: historical &&
+                  const {'list_projects', 'list_tasks'}.contains(message.toolName)
+              ? '[历史查询已过期，请以本轮状态为准或重新查询。]'
+              : hiddenCalls.remove(message.toolCallId)
+                  ? '[该技能当前不可用，其操作指南不再适用。]'
+                  : message.content ?? '',
           name: message.toolName,
           isError: message.isError,
         ));

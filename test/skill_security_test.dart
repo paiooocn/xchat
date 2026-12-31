@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'package:xchat/agent/workspace/work_files.dart';
+import 'package:xchat/agent/workspace/work_script.dart';
+import 'package:xchat/agent/workspace/resources.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xchat/core/node_runtime.dart';
@@ -49,6 +52,61 @@ void main() {
       );
     }
   });
+  test(
+    'stage script checks exact pair, write scope and project paths',
+    () async {
+      final guard = WorkFiles(
+        tmp.path,
+        valid: () => true,
+        protected: [],
+        before: (_) async {},
+      );
+      final tool = WorkScript(
+        store,
+        {'script:demo:scripts/a.js', 'script:other:scripts/b.js'},
+        guard,
+        WorkspaceResources(),
+        false,
+      );
+      await File('${tmp.path}/.secret.txt').writeAsString('hidden');
+      for (final args in [
+        {'script': 'scripts/b.js'},
+        {
+          'writableFiles': ['visible.md'],
+        },
+        {
+          'files': ['.secret.txt'],
+        },
+        {
+          'files': ['../outside.txt'],
+        },
+      ]) {
+        await expectLater(
+          tool.call({
+            'skill': 'demo',
+            'script': 'scripts/a.js',
+            'args': [],
+            ...args,
+          }),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+  test(
+    'stage catalog keeps a CommonJS helper importable but not callable',
+    () async {
+      await File(
+        '${scripts.path}/rules.js',
+      ).writeAsString('module.exports = {};');
+      await File(
+        '${scripts.path}/check.js',
+      ).writeAsString("require('./rules');");
+      final catalog = await store.checkedCatalog(['demo']);
+      expect(catalog.scriptPaths['demo'], ['scripts/check.js']);
+      expect((await store.audit('demo')).files, contains('scripts/rules.js'));
+    },
+  );
   test('only active skills and script paths', () async {
     for (final path in [
       '../scripts/a.js',

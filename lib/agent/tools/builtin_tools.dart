@@ -69,6 +69,8 @@ class BuiltinTools {
     List<String> pythonExtraPaths = const <String>[],
     String? pipCacheDir,
     int maxAttachmentBytes = kDefaultMaxAttachmentBytes,
+    bool Function(Uri?)? networkNavigation,
+    Future<void> Function(Uri)? networkTargetCheck,
   }) {
     final guard = PathGuard(sandbox);
     final proxyConfig = proxy ?? ProxyConfig();
@@ -77,7 +79,10 @@ class BuiltinTools {
     // Hidden-WebView tools are built as a group, then filtered by name.
     final webviewWanted = set.intersection(_webviewToolNames);
     if (webviewWanted.isNotEmpty) {
-      tools.addAll(WebViewTools.build().where((t) => webviewWanted.contains(t.name)));
+      tools.addAll(WebViewTools.build(
+        allowNavigation: networkNavigation,
+        verifyNavigation: networkTargetCheck,
+      ).where((t) => webviewWanted.contains(t.name)));
     }
     for (final name in set) {
       switch (name) {
@@ -103,7 +108,7 @@ class BuiltinTools {
         case 'http_fetch':
           tools.add(_httpFetch(proxyConfig));
         case 'web_search':
-          tools.add(_webSearch(searchEngines));
+          tools.add(_webSearch(searchEngines,networkNavigation,networkTargetCheck));
         case 'attach_image':
           tools.add(_attachImage(guard, maxAttachmentBytes));
         case 'datetime':
@@ -204,6 +209,19 @@ class BuiltinTools {
         body: 'ERROR: $path 不是 UTF-8 文本文件（二进制 ${bytes.length} 字节），无法按文本读取。',
       );
     }
+    return textPage(label, content, maxChars: maxChars,
+        startLine: startLine, endLine: endLine, offset: offset);
+  }
+
+  /// Formats a single validated snapshot without reopening the path.
+  static ({String label, String body}) textPage(
+    String label,
+    String content, {
+    required int maxChars,
+    int? startLine,
+    int? endLine,
+    int? offset,
+  }) {
     final totalChars = content.length;
     final lines = content.split('\n');
     final totalLines = lines.length;
@@ -636,7 +654,8 @@ class BuiltinTools {
         },
       );
 
-  static LlmTool _webSearch(List<SearchEngineConfig> searchEngines) => FunctionTool(
+  static LlmTool _webSearch(List<SearchEngineConfig> searchEngines,
+      bool Function(Uri?)? networkNavigation, Future<void> Function(Uri)? networkTargetCheck) => FunctionTool(
         name: 'web_search',
         description: '用隐藏 WebView 联网搜索，返回标题、链接和摘要。'
             '用户指定搜索引擎时请设置 engine，并保留用户提供的原始搜索词。',
@@ -673,6 +692,8 @@ class BuiltinTools {
             allowRewrite: id.isEmpty,
             max: max,
             pages: pages,
+            networkNavigation: networkNavigation,
+            networkTargetCheck: networkTargetCheck,
           );
           if (outcome.results.isEmpty) {
             return 'ERROR: all search engines failed:\n${outcome.errors.join('\n')}';
@@ -705,6 +726,8 @@ class BuiltinTools {
     int? pages,
     bool diagnose = false,
     bool allowRewrite = true,
+    bool Function(Uri?)? networkNavigation,
+    Future<void> Function(Uri)? networkTargetCheck,
   }) async {
     final enabled = searchEngines.where((e) => e.enabled && e.isReady);
     Future<WebSearchOutcome> run(String q, Iterable<SearchEngineConfig> engines) async {
@@ -719,6 +742,8 @@ class BuiltinTools {
             raw: raw,
             pages: pages,
             diagnose: diagnose,
+            networkNavigation: networkNavigation,
+            networkTargetCheck: networkTargetCheck,
           );
           if (outcome.results.isNotEmpty) return outcome;
           errors.addAll(outcome.errors);
@@ -861,11 +886,15 @@ class BuiltinTools {
     bool raw = false,
     int? pages,
     bool diagnose = false,
+    bool Function(Uri?)? networkNavigation,
+    Future<void> Function(Uri)? networkTargetCheck,
   }) async {
     final uri = searchUrl(engine, query);
     if (uri == null) {
       throw StateError('引擎「${engine.name}」缺少含 {query} 的搜索 URL 模板');
     }
+    if (networkNavigation?.call(uri) == false) throw StateError('搜索目标不在公开 HTTP(S) 范围');
+    await networkTargetCheck?.call(uri);
     final script = await _resolveScript(engine, uri);
     final extractor = WebViewExtractor.shared;
     if (!extractor.available) throw StateError(extractor.unavailableReason);
@@ -880,6 +909,7 @@ class BuiltinTools {
       nextSelector: _nextSelector(script, engine),
       maxPages: count,
       verifyBingPages: verifyBing,
+      allowNavigation: networkNavigation,
     );
     final decoded = _unwrapLinks(paged.items, uri);
     final List<Map<String, Object?>> results;

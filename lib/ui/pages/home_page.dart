@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'agent_panel.dart';
 import '../../core/node_runtime.dart';
 import '../../agent/tools/builtin_tools.dart';
 import '../../core/app_activity.dart';
@@ -73,6 +74,22 @@ import 'tools_page.dart';
 import 'xml_editor_page.dart';
 import 'skills_page.dart';
 
+/// Does not instantiate a background agent just to decorate ordinary chat.
+class _AgentReportBadge extends StatelessWidget {
+  const _AgentReportBadge(this.icon);
+  final Widget icon;
+  @override
+  Widget build(BuildContext context) {
+    final agent = context.read<AppState>().initializedAgent;
+    if (agent == null) return icon;
+    return ListenableBuilder(listenable:agent, builder:(_,_) {
+      final count = agent.store?.unreadTaskReports ?? 0;
+      return count == 0 ? icon : Badge.count(count:count, child:
+        Semantics(label:'$count 条未读智能体汇报', child:icon));
+    });
+  }
+}
+
 /// 侧栏顶行按钮的统一尺寸：28×28、图标 17、零内边距。
 ///
 /// Material 3 的 `IconButton` 一旦拿到 `style`（`IconButton.filled` 也算）就会
@@ -114,7 +131,7 @@ class HomePage extends StatefulWidget {
 /// 工作区 Tab：会话 / 笔记。
 ///
 /// 笔记**不是独立路由** —— 它是左栏的一个 Tab，主区随 Tab 切换。
-enum _WorkspaceTab { session, note }
+enum _WorkspaceTab { session, note, agent }
 
 /// 首页快捷配置：AI专长集合 + 厂家（provider）+ 模型 + 思考强度。
 class _QuickStartConfig {
@@ -164,6 +181,18 @@ class _HomePageState extends State<HomePage> {
       });
     }
   }
+  bool _agentMode = false;
+  bool _modeChosen = false;
+  static const _workModeKey = 'xchat_last_agent_work_mode';
+  void _workTab(bool flip) {
+    _modeChosen = true;
+    if (flip) {
+      _agentMode = !_agentMode;
+      unawaited(_saveWorkMode(_agentMode));
+    }
+    _tab = _agentMode ? _WorkspaceTab.agent : _WorkspaceTab.session;
+  }
+
   _WorkspaceTab _tab = _WorkspaceTab.session;
 
   /// 窄屏是否停在「首页」（桌面版欢迎页）。仅窄屏生效：宽屏的欢迎页由
@@ -303,12 +332,24 @@ class _HomePageState extends State<HomePage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final value = prefs.getBool(_globalExpandedKey);
-      if (value != null && mounted) {
-        setState(() => _globalSessionsExpanded = value);
+      final agent = prefs.getBool(_workModeKey);
+      if (mounted && (value != null || agent != null)) {
+        setState(() {
+          if(value != null) _globalSessionsExpanded = value;
+          if(!_modeChosen && agent != null) {
+            _agentMode = agent;
+            if (_tab != _WorkspaceTab.note) _tab = agent ? _WorkspaceTab.agent : _WorkspaceTab.session;
+          }
+        });
       }
     } catch (_) {
       // Ignore — use default (expanded).
     }
+  }
+
+  Future<void> _saveWorkMode(bool value) async {
+    try { await (await SharedPreferences.getInstance()).setBool(_workModeKey, value); }
+    catch (_) { /* The in-memory choice still applies. */ }
   }
 
   Future<void> _saveGlobalExpanded(bool expanded) async {
@@ -522,7 +563,7 @@ class _HomePageState extends State<HomePage> {
   Widget _mobileTabBar(ThemeData theme) {
     final index = _showHome
         ? 0
-        : _tab == _WorkspaceTab.session
+        : _tab != _WorkspaceTab.note
             ? 1
             : 2;
     return Container(
@@ -536,24 +577,28 @@ class _HomePageState extends State<HomePage> {
         indicatorColor: theme.colorScheme.primary.withValues(alpha: 0.12),
         selectedIndex: index,
         onDestinationSelected: (value) => setState(() {
+          if (value == 1) _workTab(index == 1);
           _showHome = value == 0;
-          if (value == 1) _tab = _WorkspaceTab.session;
           if (value == 2) {
             _tab = _WorkspaceTab.note;
           }
         }),
-        destinations: const [
-          NavigationDestination(
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.home_outlined),
             selectedIcon: Icon(Icons.home),
             label: '首页',
           ),
-          NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline),
-            selectedIcon: Icon(Icons.chat_bubble),
+          if (_agentMode)
+            const NavigationDestination(icon: _AgentReportBadge(Icon(Icons.smart_toy_outlined)), label: '智能体', tooltip: '再次点击切换到会话')
+          else
+          const NavigationDestination(
+            tooltip: '再次点击切换到智能体',
+            icon: _AgentReportBadge(Icon(Icons.chat_bubble_outline)),
+            selectedIcon: _AgentReportBadge(Icon(Icons.chat_bubble)),
             label: '会话',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.description_outlined),
             selectedIcon: Icon(Icons.description),
             label: '笔记',
@@ -699,6 +744,12 @@ class _HomePageState extends State<HomePage> {
 
         return CallbackShortcuts(
           bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyJ, control: true, shift: true): () {
+              setState(() {
+                _workTab(_tab != _WorkspaceTab.note && (wide || !_showHome));
+                _showHome = false;
+              });
+            },
             if (wide && _tab == _WorkspaceTab.session)
               for (final shortcut in const [
                 SingleActivator(LogicalKeyboardKey.keyK, control: true),
@@ -742,10 +793,15 @@ class _HomePageState extends State<HomePage> {
                                   if (_tab == _WorkspaceTab.note) _templatesButton(context),
                                 ],
                                 onCollapse: () => setState(() => _collapsed = true),
-                                titleMenu: _moreMenu(context),
+                                moreMenu: _moreMenu(context),
+                                agentMode: _agentMode,
                                 tab: _tab,
                                 onTabChanged: (tab) => setState(() {
-                                  _tab = tab;
+                                  if (tab == _WorkspaceTab.note) {
+                                    _tab = tab;
+                                  } else {
+                                    _workTab(_tab != _WorkspaceTab.note);
+                                  }
                                   if (tab == _WorkspaceTab.note) _notesVisited = true;
                                 }),
                                 notes: state.notes,
@@ -801,7 +857,7 @@ class _HomePageState extends State<HomePage> {
                         VerticalDivider(width: 1, color: scheme.outlineVariant),
                         Expanded(
                           child: IndexedStack(
-                            index: _tab == _WorkspaceTab.note ? 1 : 0,
+                            index: _tab.index,
                             sizing: StackFit.expand,
                             children: [
                               selected == null
@@ -834,6 +890,7 @@ class _HomePageState extends State<HomePage> {
                                   noteId: _selectedNoteId,
                                   externalPath: _selectedExternalPath,
                                 ),
+                              if (_tab == _WorkspaceTab.agent) const AgentPanel() else const SizedBox.shrink(),
                             ],
                           ),
                         ),
@@ -841,9 +898,11 @@ class _HomePageState extends State<HomePage> {
                     )
                   : _showHome
                   ? _mobileHome()
+                  : _tab == _WorkspaceTab.agent
+                  ? const Column(children: [Flexible(child: AgentPanel(sidebar: true)), Expanded(flex: 2, child: AgentPanel())])
                   : _Sidebar(
                       toolbarActions: [_approvalBadge(), _templatesButton(context)],
-                      titleMenu: _moreMenu(context),
+                      moreMenu: _moreMenu(context),
                       compact: true,
                       tab: _tab,
                       onTabChanged: (tab) => setState(() {
@@ -947,7 +1006,7 @@ class _HomePageState extends State<HomePage> {
         ),
       );
 
-  /// 侧栏顶行、标题右侧的「更多」菜单（图标为三横线）。
+  /// 侧栏和窄屏首页共用的「更多」菜单（图标为三横线）。
   Widget _moreMenu(BuildContext context) => PopupMenuButton<String>(
         tooltip: '更多',
         padding: EdgeInsets.zero,
@@ -1162,6 +1221,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _selectedId = null;
       _activeTaskId = null;
+      _agentMode = false;
       _tab = _WorkspaceTab.session;
       _showHome = true;
     });
@@ -1903,7 +1963,9 @@ Widget _syntaxRow(BuildContext context, String syntax, String meaning) {
 /// sessions never mix into the global list and are visually tied to their
 /// project.
 class _Sidebar extends StatelessWidget {
+  final bool agentMode;
   const _Sidebar({
+    this.agentMode = false,
     required this.sessions,
     required this.projects,
     required this.selectedId,
@@ -1951,7 +2013,7 @@ class _Sidebar extends StatelessWidget {
     this.onEditProjectTags,
     this.onGoHome,
     this.toolbarActions = const [],
-    this.titleMenu,
+    required this.moreMenu,
     this.compact = false,
   });
 
@@ -2043,8 +2105,8 @@ class _Sidebar extends StatelessWidget {
   /// 审批和模板入口。
   final List<Widget> toolbarActions;
 
-  /// 侧栏顶行、标题右侧的「更多」菜单。
-  final Widget? titleMenu;
+  /// 侧栏和窄屏首页共用的「更多」菜单。
+  final Widget moreMenu;
 
   /// 窄屏（移动端）：工作区由底部 Tab 切换，侧栏内部的分段 Tab 不再显示
   /// —— 底部 Tab 是唯一入口（D9）。
@@ -2061,10 +2123,12 @@ class _Sidebar extends StatelessWidget {
       color: scheme.surfaceContainerLow,
       child: Column(
         children: [
-          _brandRow(context, theme),
-          if (!compact) _createRow(context, theme),
+          if (agentMode && tab == _WorkspaceTab.agent)
+            Row(children: [...toolbarActions, const Spacer(), if (onCollapse != null) IconButton(onPressed: onCollapse, icon: const Icon(Icons.menu_open))])
+          else _brandRow(context, theme),
+          if (!compact && tab != _WorkspaceTab.agent) _createRow(context, theme),
           Expanded(
-            child: tab == _WorkspaceTab.session
+            child: tab == _WorkspaceTab.agent ? const AgentPanel(sidebar: true) : tab == _WorkspaceTab.session
                 ? _sessionList(context, theme)
                 : _noteList(context, theme),
           ),
@@ -2074,14 +2138,7 @@ class _Sidebar extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               child: Row(
                 children: [
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: scheme.onSurface),
-                    onPressed: () => Navigator.of(
-                      context,
-                    ).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
-                    icon: const Icon(Icons.settings_outlined, size: 18),
-                    label: const Text('设置'),
-                  ),
+                  SizedBox.square(dimension: 40, child: moreMenu),
                   const SizedBox(width: 8),
                   Expanded(child: _tabRow(context, theme)),
                 ],
@@ -2548,7 +2605,7 @@ class _Sidebar extends StatelessWidget {
               style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
-          ?titleMenu,
+          if (compact) moreMenu,
           for (var i = 0; i < actions.length; i++) ...[
             if (i > 0) const SizedBox(width: _brandRowGap),
             actions[i],
@@ -2670,10 +2727,10 @@ class _Sidebar extends StatelessWidget {
             _tabButton(
               context,
               theme,
-              _WorkspaceTab.session,
-              '会话',
-              Icons.chat_bubble_outline,
-              Icons.chat_bubble,
+              agentMode ? _WorkspaceTab.agent : _WorkspaceTab.session,
+              agentMode ? '智能体' : '会话',
+              agentMode ? Icons.smart_toy_outlined : Icons.chat_bubble_outline,
+              Icons.swap_horiz,
             ),
             _tabButton(
               context,
@@ -2702,6 +2759,7 @@ class _Sidebar extends StatelessWidget {
       child: Semantics(
         selected: selected,
         button: true,
+        hint: selected && value != _WorkspaceTab.note ? (agentMode ? '切换到会话' : '切换到智能体') : null,
         child: InkWell(
           borderRadius: BorderRadius.circular(9),
           onTap: () => onTabChanged(value),
@@ -2714,11 +2772,15 @@ class _Sidebar extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
+                if(value == _WorkspaceTab.note)
                 Icon(
                   selected ? selectedIcon : icon,
                   size: 16,
                   color: selected ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
-                ),
+                )
+                else
+                  _AgentReportBadge(Icon(selected ? selectedIcon : icon,size:16,
+                    color:selected ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant)),
                 const SizedBox(width: 6),
                 Text(
                   label,

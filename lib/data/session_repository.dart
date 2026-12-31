@@ -10,9 +10,10 @@ import 'xml/session_xml.dart';
 ///
 /// Listing is served from the [IndexRepository] catalog (metadata only); the
 /// full conversation is read from disk only when a session is opened.
-class SessionRepository {
+class SessionRepository implements SessionPersistence {
   SessionRepository(this.paths, this.indexRepository);
 
+  @override
   final AppPaths paths;
   final IndexRepository indexRepository;
 
@@ -60,6 +61,7 @@ class SessionRepository {
 
   /// Atomically writes a session to `<sandbox>/<id>.xml` and refreshes the
   /// catalog index.
+  @override
   Future<void> write(Session session) async {
     session.ensureSystem();
     final dir = _dir;
@@ -103,4 +105,14 @@ class SessionRepository {
   }
 
   Future<bool> exists(String id) => File(paths.sessionFile(id)).exists();
+}
+
+abstract interface class SessionPersistence {
+  AppPaths get paths;
+  Future<void> write(Session session);
+}
+
+/// Internal sessions require an existing, still-authorized directory.
+abstract interface class SandboxValidator {
+  Future<void> validateSandbox(Session session);
 }

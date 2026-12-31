@@ -16,10 +16,46 @@ class SkillScriptTool extends llm.LlmTool {
   final Set<String> enabled;
   final String sandbox;
   final NodeRuntime? node;
-  static bool get supported =>
-      Platform.isLinux &&
-      File('/usr/bin/bwrap').existsSync() &&
-      File('/usr/bin/prlimit').existsSync();
+  static bool? _usable;
+
+  /// Whether the isolated runner can really start here. `bwrap` may exist and
+  /// still be blocked by the kernel (for example Ubuntu 24.04 restricts
+  /// unprivileged user namespaces), in which case every run fails. Probe once.
+  static bool get supported {
+    if (!Platform.isLinux ||
+        !File('/usr/bin/bwrap').existsSync() ||
+        !File('/usr/bin/prlimit').existsSync()) {
+      return false;
+    }
+    return _usable ??= _probe();
+  }
+
+  static bool _probe() {
+    String? truth;
+    for (final path in ['/bin/true', '/usr/bin/true']) {
+      if (File(path).existsSync()) {
+        truth = path;
+        break;
+      }
+    }
+    if (truth == null) return false;
+    try {
+      final result = Process.runSync('/usr/bin/bwrap', [
+        '--unshare-all',
+        '--die-with-parent',
+        '--new-session',
+        '--cap-drop',
+        'ALL',
+        '--ro-bind',
+        '/',
+        '/',
+        truth,
+      ]);
+      return result.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   String get name => 'skill_run_script';

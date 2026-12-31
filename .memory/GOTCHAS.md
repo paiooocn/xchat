@@ -775,6 +775,17 @@ data for current backend (SkSL). Found stages: Vulkan
   `FilePreviewStage.compact` 下按类型钉死高度（图 230 / 视频 200 / 音频 130），
   覆盖层在 `Expanded` 里才放开。
 
+## §39.1 bwrap 二进制存在 ≠ 可用（`SkillScriptTool.supported`）
+
+- `bwrap --unshare-all` 需要非特权 user namespace；Ubuntu 24.04 默认
+  `kernel.apparmor_restrict_unprivileged_userns=1` 时 unshare 被拒，症状是脚本退出码 1、
+  stderr `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`（`unshare -n true`
+  也同样「不允许的操作」）。
+- `SkillScriptTool.supported`（`lib/skills/skill_script.dart`）因此改为**真探测一次并缓存**
+  （`_probe`，`/bin/true` 跑通才算 supported），别再退回「看文件在不在」——否则候选目录会
+  给出必然失败的 `script:` 能力，测试也会误认为脚本应成功。
+- 沙箱/CI 里看到这条 stderr 属环境限制，不是脚本或执行器 bug。
+
 ## §40 扩展应用（MCP）：依赖、密钥与测试的坑
 
 - **别拿一次 `curl` 失败当「没网」的结论**：本机 `HTTP(S)_PROXY=127.0.0.1:7890` 是活的，

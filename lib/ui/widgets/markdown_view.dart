@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:markdown_widget/markdown_widget.dart';
 
 import '../theme/app_fonts.dart';
@@ -16,7 +17,7 @@ const _codeFgDark = Color(0xFFE6E6E6);
 const _codeFgLight = Color(0xFF24292F);
 
 /// Renders assistant/user markdown as a non-scrolling column.
-Widget markdownView(String data, {Color? codeBackground}) {
+Widget markdownView(String data, {Color? codeBackground, bool codeToolbar = false}) {
   if (data.trim().isEmpty) return const SizedBox.shrink();
   return Builder(
     builder: (context) {
@@ -75,7 +76,7 @@ Widget markdownView(String data, {Color? codeBackground}) {
             SpanNodeGeneratorWithTag(
               tag: MarkdownTag.pre.name,
               generator: (e, config, visitor) =>
-                  _SafeCodeBlockNode(e, config.pre, visitor, codeBackground),
+                  _SafeCodeBlockNode(e, config.pre, visitor, codeBackground, codeToolbar),
             ),
             // Render `>` block quotes in italic. BlockquoteConfig has no font
             // style knob, so subclass the node and tweak its inherited style.
@@ -133,7 +134,8 @@ class _ItalicBlockquoteNode extends BlockquoteNode {
 }
 
 class _SafeCodeBlockNode extends ElementNode {
-  _SafeCodeBlockNode(this.element, this.preConfig, this.visitor, this.background);
+  _SafeCodeBlockNode(this.element, this.preConfig, this.visitor, this.background, this.toolbar);
+  final bool toolbar;
 
   final dynamic element;
   final PreConfig preConfig;
@@ -190,7 +192,22 @@ class _SafeCodeBlockNode extends ElementNode {
         ),
       ),
     );
-    return WidgetSpan(child: widget);
+    if (!toolbar) return WidgetSpan(child: widget);
+    return WidgetSpan(
+      child: Container(
+        margin:const EdgeInsets.symmetric(vertical:8),
+        decoration:BoxDecoration(color:baseColor,borderRadius:BorderRadius.circular(16)),
+        padding:const EdgeInsets.fromLTRB(10,4,10,10),
+        child:Column(mainAxisSize:MainAxisSize.min,children:[
+          SelectionContainer.disabled(child:Row(children:[
+            const SizedBox(width:6),const Icon(Icons.code,size:17), const SizedBox(width:8),
+            Expanded(child:Text(language=='plaintext'?'纯文本':language,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w500))),
+            IconButton(tooltip:'复制代码',icon:const Icon(Icons.copy_outlined,size:16),
+              onPressed:()=>Clipboard.setData(ClipboardData(text:content))),
+          ])),widget,
+        ]),
+      ),
+    );
   }
 
   /// Extracts the fence language (e.g. `language-dart` -> `dart`), falling back

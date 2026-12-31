@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import '../core/ids.dart';
+
+typedef ApprovalScope = ({String projectId, String workTaskId, String runId, String root});
 
 /// One pending tool-approval request, owned by [ApprovalCenter].
 ///
@@ -16,10 +19,12 @@ class ApprovalRequest {
     required this.arguments,
     required this.note,
     required this.createdAt,
+    this.scope,
   });
 
   final String id;
   final String sessionId;
+  final ApprovalScope? scope;
 
   /// Snapshot of the session title when the request was created (untitled
   /// sessions may be auto-named later).
@@ -64,9 +69,11 @@ class ApprovalCenter extends ChangeNotifier {
     required String tool,
     required String arguments,
     String? note,
+    ApprovalScope? scope,
   }) {
     final req = ApprovalRequest(
-      id: DateTime.now().microsecondsSinceEpoch.toRadixString(36),
+      id: newId(),
+      scope: scope,
       sessionId: sessionId,
       sessionTitle: sessionTitle,
       tool: tool,

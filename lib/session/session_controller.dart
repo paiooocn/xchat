@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:llm_api/llm_api.dart' as llm;
 
 import '../agent/agent_engine.dart';
 import '../agent/agent_events.dart';
@@ -24,13 +25,22 @@ class SessionController extends ChangeNotifier {
     required this.providerResolver,
   });
 
-  final SessionRepository repository;
+  final SessionPersistence repository;
   final AppConfig config;
   final ProviderConfig Function(String providerId) providerResolver;
 
   /// 扩展应用运行时（由 `AppState` 注入，所有会话共享一份连接）。
   /// 为空则会话只能调内置工具。
   ExtensionHub? extensions;
+  bool workspaceAllowFileWrites = true;
+  bool Function()? phasePending;
+  bool Function(String, String)? missingCapability;
+  String? workspaceNote;
+  Future<void> Function()? beforeModelRequest;
+  Map<String, Object?>? agentScope;
+  List<llm.LlmTool> roleTools = const [];
+  Iterable<llm.LlmTool> Function()? additionalTools;
+  String? finishReason;
 
   /// Set by the UI to ask the user before running a tool. Returns `true` to
   /// allow, `false` to deny. The optional note explains why approval was asked.
@@ -433,6 +443,7 @@ class SessionController extends ChangeNotifier {
   }) async {
     final session = _session;
     if (session == null) return;
+    finishReason = null;
     _running = true;
     _runningTaskId = taskId;
     _turnStopped = false;
@@ -448,6 +459,14 @@ class SessionController extends ChangeNotifier {
       taskId: taskId,
       shellBaseLevelOverride: _shellBaseLevelOverride,
       extensions: extensions,
+      workspaceAllowFileWrites: workspaceAllowFileWrites,
+      roleTools: roleTools,
+      additionalTools: additionalTools,
+      phasePending: phasePending,
+      missingCapability: missingCapability,
+      workspaceNote: workspaceNote,
+      beforeModelRequest: beforeModelRequest,
+      agentScope: agentScope,
     );
     _engine = engine;
 
@@ -498,7 +517,8 @@ class SessionController extends ChangeNotifier {
         break;
       case AgentError(:final message):
         _error = message;
-      case AgentFinished():
+      case AgentFinished(:final reason):
+        finishReason = reason;
         _notice = null;
       case AgentStopped():
         _turnStopped = true;

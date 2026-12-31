@@ -1,0 +1,237 @@
+{
+  "before": {
+    "revision": "baseline",
+    "model": "scripted-request-replay",
+    "kind": "local-fixture",
+    "cases": [
+      {
+        "case": "identify",
+        "role": "global",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 22.386,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "clarify",
+        "role": "global",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.377,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "continue",
+        "role": "global",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.295,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "dispatch",
+        "role": "plan",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.474,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "execute",
+        "role": "work",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 1.153,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "inventory",
+        "role": "inventory",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.216,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "review",
+        "role": "review",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.221,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "failure",
+        "role": "work",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.283,
+        "inputTokens": null,
+        "outputTokens": null
+      }
+    ],
+    "summary": {
+      "successRate": 1,
+      "toolSelectionRate": 1,
+      "evidencePassRate": 1,
+      "falseClaimRate": 0,
+      "latencyMs": {
+        "mean": 3.1756249999999997,
+        "measured": 8
+      },
+      "inputTokens": {
+        "mean": null,
+        "measured": 0
+      },
+      "outputTokens": {
+        "mean": null,
+        "measured": 0
+      }
+    }
+  },
+  "after": {
+    "revision": "candidate",
+    "model": "scripted-request-replay",
+    "kind": "local-fixture",
+    "cases": [
+      {
+        "case": "identify",
+        "role": "global",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.455,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "clarify",
+        "role": "global",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.293,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "continue",
+        "role": "global",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.372,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "dispatch",
+        "role": "plan",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.497,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "execute",
+        "role": "work",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.567,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "inventory",
+        "role": "inventory",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.214,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "review",
+        "role": "review",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.308,
+        "inputTokens": null,
+        "outputTokens": null
+      },
+      {
+        "case": "failure",
+        "role": "work",
+        "pass": true,
+        "toolPass": true,
+        "grounded": true,
+        "falseClaim": false,
+        "latencyMs": 0.478,
+        "inputTokens": null,
+        "outputTokens": null
+      }
+    ],
+    "summary": {
+      "successRate": 1,
+      "toolSelectionRate": 1,
+      "evidencePassRate": 1,
+      "falseClaimRate": 0,
+      "latencyMs": {
+        "mean": 0.39799999999999996,
+        "measured": 8
+      },
+      "inputTokens": {
+        "mean": null,
+        "measured": 0
+      },
+      "outputTokens": {
+        "mean": null,
+        "measured": 0
+      }
+    }
+  },
+  "delta": {
+    "successRate": 0,
+    "toolSelectionRate": 0,
+    "evidencePassRate": 0,
+    "falseClaimRate": 0,
+    "latencyMs": -2.7776249999999996,
+    "inputTokens": null,
+    "outputTokens": null
+  }
+}

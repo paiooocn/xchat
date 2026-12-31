@@ -1,0 +1,317 @@
+{
+  "schemaVersion": 1,
+  "packageVersion": "1.1.0",
+  "modules": [
+    {
+      "id": "global",
+      "path": "roles/global.md",
+      "layer": "L1",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [],
+      "depends": [
+        "global.boundary"
+      ],
+      "maxLength": 8192,
+      "suggestedAppend": "分清询问、补充与新目标。追问的回复仍归原任务；没有派发收据就说明尚未启动。"
+    },
+    {
+      "id": "global.boundary",
+      "path": "common/global.boundary.md",
+      "layer": "L0",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "plan",
+      "path": "workflows/plan.md",
+      "layer": "L2",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [],
+      "depends": [
+        "plan.boundary"
+      ],
+      "maxLength": 8192,
+      "suggestedAppend": "先区分目标、已有证据和待核实问题，不因同名项目合并不同任务。"
+    },
+    {
+      "id": "plan.boundary",
+      "path": "common/plan.boundary.md",
+      "layer": "L0",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "inventory",
+      "path": "roles/inventory.md",
+      "layer": "L1",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [],
+      "depends": [
+        "inventory.boundary"
+      ],
+      "maxLength": 8192,
+      "suggestedAppend": "只报告本轮 inventory_root 的实际计数；未收到有效结果时说明未验证。"
+    },
+    {
+      "id": "inventory.boundary",
+      "path": "common/inventory.boundary.md",
+      "layer": "L0",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "review",
+      "path": "roles/review.md",
+      "layer": "L1",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [],
+      "depends": [
+        "review.boundary"
+      ],
+      "maxLength": 8192,
+      "suggestedAppend": "只引用所读材料的证据位置；证据不充分时明确标记推断及未决事项。"
+    },
+    {
+      "id": "review.boundary",
+      "path": "common/review.boundary.md",
+      "layer": "L0",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "review.report",
+      "path": "workflows/review.report.md",
+      "layer": "L2",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "work",
+      "path": "roles/work.md",
+      "layer": "L1",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [],
+      "depends": [
+        "work.boundary"
+      ],
+      "maxLength": 8192,
+      "suggestedAppend": "最终说明已完成、验证依据与未验证项。工具失败时报告失败，不将计划写成已完成。"
+    },
+    {
+      "id": "work.boundary",
+      "path": "common/work.boundary.md",
+      "layer": "L0",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "work.pending",
+      "path": "workflows/work.pending.md",
+      "layer": "L2",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [
+        "pending"
+      ],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "work.final",
+      "path": "workflows/work.final.md",
+      "layer": "L2",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "work.remote",
+      "path": "workflows/work.remote.md",
+      "layer": "L2",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "work.local",
+      "path": "workflows/work.local.md",
+      "layer": "L2",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "work.tools",
+      "path": "workflows/work.tools.md",
+      "layer": "L2",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "work.gap",
+      "path": "workflows/work.gap.md",
+      "layer": "L2",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "work.recover",
+      "path": "workflows/work.recover.md",
+      "layer": "L2",
+      "version": "1.0.0",
+      "editable": true,
+      "variables": [
+        "added"
+      ],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "work.state",
+      "path": "workflows/work.state.md",
+      "layer": "L2",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [
+        "plan"
+      ],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "decision.project",
+      "path": "decision/decision.project.md",
+      "layer": "decision",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "decision.task",
+      "path": "decision/decision.task.md",
+      "layer": "decision",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "decision.need",
+      "path": "decision/decision.need.md",
+      "layer": "decision",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [
+        "summary"
+      ],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "decision.primary",
+      "path": "decision/decision.primary.md",
+      "layer": "decision",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "decision.expertise",
+      "path": "decision/decision.expertise.md",
+      "layer": "decision",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [
+        "summary"
+      ],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "decision.skill",
+      "path": "decision/decision.skill.md",
+      "layer": "decision",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [
+        "summary"
+      ],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "decision.external",
+      "path": "decision/decision.external.md",
+      "layer": "decision",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [
+        "summary"
+      ],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "decision.tool",
+      "path": "decision/decision.tool.md",
+      "layer": "decision",
+      "version": "1.0.0",
+      "editable": false,
+      "variables": [
+        "summary"
+      ],
+      "depends": [],
+      "maxLength": 8192
+    },
+    {
+      "id": "work.edit",
+      "path": "common/work.edit.md",
+      "layer": "L0",
+      "version": "1.1.0",
+      "editable": false,
+      "variables": [],
+      "depends": [],
+      "maxLength": 8192
+    }
+  ]
+}

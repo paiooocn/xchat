@@ -454,6 +454,27 @@ class ExtensionHub extends ChangeNotifier {
 
   // ------------------------------------------------------------- 注册
 
+  /// A GET/HEAD may still have server-side effects, so normal per-call
+  /// approval is required. This only classifies which configured HTTP tools
+  /// can run without allowing the host to write into the work directory.
+  bool isReadOnlyHttpTool(ExtensionApp app, ExtensionToolState tool) =>
+      app.kind == ExtensionKind.httpApi &&
+      (app.url.trim().isNotEmpty || tool.urlTemplate.trim().isNotEmpty) &&
+      tool.execMode == kExtExecHttp &&
+      const {'GET', 'HEAD'}.contains(tool.httpMethod.trim().toUpperCase()) &&
+      tool.bodyTemplate.trim().isEmpty &&
+      !tool.params.any((param) => param.isBody);
+
+  // Keep the definition, not credentials, as the in-memory registration
+  // snapshot. Usage counters are mutable receipts, not part of a grant.
+  static String _registrationSignature(ExtensionApp app) {
+    final definition = app.toJson();
+    definition['tools'] = [
+      for (final tool in app.tools) (tool.toJson()..remove('calls')),
+    ];
+    return jsonEncode(definition);
+  }
+
   /// 为一次会话构建扩展工具（`session.tools` 是唯一裁剪依据）。
   ///
   /// 缺密钥 / 配置不全 / 移动端跑不了子进程 ⇒ **一个工具都不注入**：
@@ -464,6 +485,7 @@ class ExtensionHub extends ChangeNotifier {
     required Iterable<String> sessionTools,
     required String sandbox,
     String? sessionId,
+    bool allowFileWrites = true,
     PythonRuntime? pythonRuntime,
     ProxyConfig? proxy,
     List<String> pipIndexes = const <String>[],
@@ -481,13 +503,16 @@ class ExtensionHub extends ChangeNotifier {
       if (!isUsable(app)) continue;
       for (final tool in app.tools) {
         if (!tool.enabled || tool.gone) continue;
+        if (!allowFileWrites && !isReadOnlyHttpTool(app, tool)) continue;
         final model = app.modelToolName(tool.name);
         if (!wanted.contains(model)) continue;
         if (sessionId != null && isSessionToolDisabled(sessionId, model)) continue;
-        bundle.tools.add(_makeTool(app, tool, model, sandbox, bundle));
+        bundle.tools.add(_makeTool(app, tool, model, sandbox, bundle,
+          sessionId: sessionId, allowFileWrites: allowFileWrites));
         // A6：脚本化接口与普通接口一样，跟随工具审批等级（tool.approvalLevel ?? 扩展默认）。
         bundle.approvalDefaults[model] = tool.approvalLevel ?? app.approvalDefault;
         bundle.approvalNotes[model] = '来自扩展「${app.name}」（${app.kind.label}）· '
+            '${app.kind.isHttpApi && !tool.isScripted ? "HTTP ${tool.httpMethod}。${allowFileWrites ? '返回的文件可能保存到会话目录 downloads/。' : '只返回文本；禁止文件和自动图片下载。'}" : ""}'
             '该调用会访问外部服务。鉴权由宿主注入：'
             '密钥不在参数里、不进会话记录、也不发给模型。'
             '${app.kind == ExtensionKind.httpApi && tool.isScripted ? '该工具会运行本地 Python 脚本（脚本可读写会话沙箱）。' : ''}';
@@ -501,8 +526,19 @@ class ExtensionHub extends ChangeNotifier {
     ExtensionToolState tool,
     String model,
     String sandbox,
-    ExtensionToolBundle bundle,
-  ) {
+    ExtensionToolBundle bundle, {
+    required String? sessionId,
+    required bool allowFileWrites,
+  }) {
+    final signature = _registrationSignature(app);
+    bool unchanged() => apps.any((candidate) => identical(candidate, app)) &&
+        app.tools.any((candidate) => identical(candidate, tool)) &&
+        app.enabled && tool.enabled && !tool.gone &&
+        app.modelToolName(tool.name) == model &&
+        (sessionId == null || !isSessionToolDisabled(sessionId, model)) &&
+        (allowFileWrites || isReadOnlyHttpTool(app, tool)) &&
+        _registrationSignature(app) == signature;
+    const invalidRegistration = '调用失败：扩展工具定义或授权已改变，请刷新能力后重试。';
     final rawSchema = effectiveToolSchema(app, tool);
     final stripped = stripSecretFields(rawSchema);
     // 说明与「查看发给 Agent 的说明」弹窗共用同一个纯函数（模型看到的就是它）。
@@ -515,11 +551,19 @@ class ExtensionHub extends ChangeNotifier {
       ),
       parameters: stripped.schema,
       handler: (arguments) async {
+        if (!unchanged()) return invalidRegistration;
         final current = resolve(app);
         final secrets = _secretsOf(app, current);
         if (!current.isUsable) {
           // I7 + 硬失败：不用空值继续请求。
           return ExtensionVarMissing(current.missing).messageFor(app.name);
+        }
+        if (!isUsable(app)) return invalidRegistration;
+        // Recheck after asynchronous setup, before invoking an existing MCP
+        // connection or starting a script. Do not reuse cleared/changed slots.
+        bool stillCurrent() {
+          if (!unchanged() || !isUsable(app)) return false;
+          return mapEquals(current.values, resolve(app).values);
         }
         final dropped = dropSecretArguments(arguments);
         final started = DateTime.now();
@@ -534,6 +578,7 @@ class ExtensionHub extends ChangeNotifier {
               started: started,
               sandbox: sandbox,
               bundle: bundle,
+              stillCurrent: stillCurrent,
             );
           }
           return _callHttp(
@@ -545,10 +590,12 @@ class ExtensionHub extends ChangeNotifier {
             started: started,
             sandbox: sandbox,
             bundle: bundle,
+            allowFileWrites: allowFileWrites,
           );
         }
         try {
           final session = await sessionFor(app, sandbox: sandbox);
+          if (!stillCurrent()) return invalidRegistration;
           final outcome = await session.callTool(
             tool.name,
             dropped,
@@ -605,6 +652,7 @@ class ExtensionHub extends ChangeNotifier {
     required DateTime started,
     required String sandbox,
     required ExtensionToolBundle bundle,
+    bool allowFileWrites = true,
   }) async {
     final client = http.Client();
     try {
@@ -614,7 +662,14 @@ class ExtensionHub extends ChangeNotifier {
         arguments: arguments,
         values: resolution.values,
       );
+      if (!allowFileWrites &&
+          (!const {'GET', 'HEAD'}.contains(spec.method) || spec.body != null)) {
+        throw HttpApiException('当前只读授权仅允许无请求体的 GET/HEAD');
+      }
       final request = http.Request(spec.method, spec.uri);
+      // The configured endpoint was the one approved. Do not follow a
+      // redirect to another endpoint under a restricted authorization.
+      if (!allowFileWrites) request.followRedirects = false;
       request.headers.addAll(spec.headers);
       if (spec.body != null) {
         request.headers.putIfAbsent('Content-Type', () => 'application/json; charset=utf-8');
@@ -627,6 +682,13 @@ class ExtensionHub extends ChangeNotifier {
       final ok = response.statusCode >= 200 && response.statusCode < 300;
       final contentType = response.headers['content-type'] ?? '';
       if (ok && _isBinaryContentType(contentType) && response.bodyBytes.isNotEmpty) {
+        if (!allowFileWrites) {
+          const message = '调用失败：只读任务不允许保存二进制响应。';
+          tool.calls += 1;
+          _record(app, '${app.name} · ${tool.name}', false, message, started, 0, secrets);
+          await _persist();
+          return message;
+        }
         final saved = await _saveBinaryResponse(
           sandbox: sandbox,
           toolName: tool.name,
@@ -646,7 +708,7 @@ class ExtensionHub extends ChangeNotifier {
       final raw = utf8.decode(response.bodyBytes, allowMalformed: true);
       // JSON 响应里的图片结果（生图接口的 URL / base64）：宿主直接下载进沙箱
       // `downloads/`，并放进图像附件通道（引擎挂到工具消息上）。
-      final imageNote = ok
+      final imageNote = ok && allowFileWrites
           ? await _downloadResponseImages(
               app: app,
               tool: tool,
@@ -705,6 +767,7 @@ class ExtensionHub extends ChangeNotifier {
     required DateTime started,
     required String sandbox,
     required ExtensionToolBundle bundle,
+    required bool Function() stillCurrent,
   }) async {
     final label = '${app.name} · ${tool.name}';
     final runtime = bundle.pythonRuntime;
@@ -734,6 +797,7 @@ class ExtensionHub extends ChangeNotifier {
           resolution: resolution,
           sandbox: sandbox,
         ));
+      if (!stillCurrent()) return '调用失败：扩展工具定义或授权已改变，请刷新能力后重试。';
       final run = await runExtensionScript(
         python: runtime,
         scriptSource: source,
@@ -771,6 +835,7 @@ class ExtensionHub extends ChangeNotifier {
           return '扩展「${app.name}」调用失败：$message';
         }
         // A2：预处理后的参数沿用同一套校验 / allowlist / 请求构建（宿主发请求）。
+        if (!stillCurrent()) return '调用失败：扩展工具定义或授权已改变，请刷新能力后重试。';
         return await _callHttp(
           app: app,
           tool: tool,
@@ -857,6 +922,16 @@ class ExtensionHub extends ChangeNotifier {
     return single.length <= max ? single : '${single.substring(0, max)}…';
   }
 
+  Future<Directory> _downloadDirectory(String sandbox) async {
+    final root = await Directory(sandbox).resolveSymbolicLinks();
+    final dir = Directory(p.join(root, 'downloads'));
+    await dir.create();
+    if (await dir.resolveSymbolicLinks() != dir.path) {
+      throw const FileSystemException('下载目录不能指向项目外部');
+    }
+    return dir;
+  }
+
   /// 把脚本输出的文件（base64 已解）存进 `<sandbox>/downloads/`，返回相对路径。
   Future<String?> _saveScriptFile({
     required String sandbox,
@@ -864,8 +939,7 @@ class ExtensionHub extends ChangeNotifier {
     required List<int> bytes,
   }) async {
     try {
-      final dir = Directory(p.join(sandbox, 'downloads'));
-      await dir.create(recursive: true);
+      final dir = await _downloadDirectory(sandbox);
       final base = p.basename(name.trim().replaceAll('\\', '/'));
       final clean = base
           .replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_')
@@ -873,6 +947,7 @@ class ExtensionHub extends ChangeNotifier {
       final safe = clean.isEmpty ? 'file.bin' : clean;
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final file = File(p.join(dir.path, '$stamp-$safe'));
+      await file.create(exclusive: true);
       await file.writeAsBytes(bytes, flush: true);
       return 'downloads/${p.basename(file.path)}';
     } catch (_) {
@@ -1109,8 +1184,7 @@ class ExtensionHub extends ChangeNotifier {
     int seq = 0,
   }) async {
     try {
-      final dir = Directory(p.join(sandbox, 'downloads'));
-      await dir.create(recursive: true);
+      final dir = await _downloadDirectory(sandbox);
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final safeName = toolName.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
       final suffix = seq > 0 ? '-$seq' : '';
@@ -1120,6 +1194,7 @@ class ExtensionHub extends ChangeNotifier {
           '$safeName-$stamp$suffix.${_extensionForContentType(contentType)}',
         ),
       );
+      await file.create(exclusive: true);
       await file.writeAsBytes(bytes, flush: true);
       return 'downloads/${p.basename(file.path)}';
     } catch (_) {

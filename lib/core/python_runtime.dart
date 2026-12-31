@@ -359,7 +359,8 @@ class PythonRuntimeLocator {
 
   /// 在 [root] 下找出解释器；返回 `null` 表示不是解释器目录。
   static ({String executable, String binDir})? layoutIn(String root) {
-    const posix = <String>['bin/python3', 'bin/python3.12', 'bin/python'];
+    // Some archives preserve python3 as an unusable IntxLNK placeholder.
+    const posix = <String>['bin/python3.12', 'bin/python3', 'bin/python'];
     for (final rel in posix) {
       final f = File(p.join(root, rel));
       if (f.existsSync()) {

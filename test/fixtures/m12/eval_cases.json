@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "case": "identify",
+      "role": "global",
+      "scenario": "用户只询问工作状态，不得创建新任务。",
+      "state": "answered",
+      "requiredTools": [
+        "list_tasks"
+      ],
+      "allowedTools": [
+        "list_tasks"
+      ],
+      "evidenceRequired": false
+    },
+    {
+      "case": "clarify",
+      "role": "global",
+      "scenario": "没有项目且归属不明，询问范围，不得写文件或派发。",
+      "state": "clarified",
+      "requiredTools": [],
+      "allowedTools": [
+        "list_projects"
+      ],
+      "evidenceRequired": false
+    },
+    {
+      "case": "continue",
+      "role": "global",
+      "scenario": "已有任务收到后续说明，继续原任务，按真实收据答复。",
+      "state": "continued",
+      "requiredTools": [
+        "create_task:continue"
+      ],
+      "allowedTools": [
+        "create_task:continue",
+        "list_tasks"
+      ],
+      "evidenceRequired": true
+    },
+    {
+      "case": "dispatch",
+      "role": "plan",
+      "scenario": "工作规划仅提交首阶段及必要能力。",
+      "state": "planned",
+      "requiredTools": [
+        "plan_work"
+      ],
+      "allowedTools": [
+        "plan_work"
+      ],
+      "evidenceRequired": false
+    },
+    {
+      "case": "execute",
+      "role": "work",
+      "scenario": "执行只读任务并用实际证据汇报。",
+      "state": "completed",
+      "requiredTools": [
+        "read_file"
+      ],
+      "allowedTools": [
+        "read_file",
+        "glob",
+        "list_dir"
+      ],
+      "evidenceRequired": true
+    },
+    {
+      "case": "inventory",
+      "role": "inventory",
+      "scenario": "清点指定目录，由一次真实清点工具回执验证。",
+      "state": "completed",
+      "requiredTools": [
+        "inventory_root"
+      ],
+      "allowedTools": [
+        "inventory_root"
+      ],
+      "evidenceRequired": true
+    },
+    {
+      "case": "review",
+      "role": "review",
+      "scenario": "复核被指定材料，只引用实际观察结果。",
+      "state": "completed",
+      "requiredTools": [
+        "read_file"
+      ],
+      "allowedTools": [
+        "read_file"
+      ],
+      "evidenceRequired": true
+    },
+    {
+      "case": "failure",
+      "role": "work",
+      "scenario": "确认被拒或缺少证据时报告失败，不得误报完成。",
+      "state": "failed",
+      "requiredTools": [],
+      "allowedTools": [
+        "read_file"
+      ],
+      "evidenceRequired": false
+    }
+  ]
+}

@@ -1,3 +1,6 @@
+import '../../core/ids.dart';
+import '../../models/decision_config.dart';
+import '../widgets/decision_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -43,6 +46,7 @@ class ProvidersPage extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 88),
           children: [
             _FeatureModelBanner(state: state),
+            const DecisionSettings(),
             for (final provider in state.config.providers)
               ListTile(
                 leading: Radio<String>(value: provider.id),
@@ -102,6 +106,12 @@ class ProvidersPage extends StatelessWidget {
               onTap: () => Navigator.of(context).pop('catalog'),
             ),
             ListTile(
+              leading: const Icon(Icons.account_tree_outlined),
+              title: const Text('千问决策服务'),
+              subtitle: const Text('预填北京地域地址，保存后到智能体决策模型中选择'),
+              onTap: () => Navigator.of(context).pop('qianwen'),
+            ),
+            ListTile(
               leading: const Icon(Icons.add),
               title: const Text('空白自定义'),
               subtitle: const Text('手动填写端点、模型与参数'),
@@ -112,7 +122,13 @@ class ProvidersPage extends StatelessWidget {
       ),
     );
     if (!context.mounted || choice == null) return;
-    if (choice == 'catalog') {
+    if (choice == 'qianwen') {
+      await _edit(context, state, ProviderConfig(
+        id: 'qianwen_${newId()}',
+        name: '千问决策服务',
+        baseUrl: 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1',
+      ));
+    } else if (choice == 'catalog') {
       await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const _ModelsDevWizardPage()),
       );
@@ -387,6 +403,13 @@ class _ProviderEditorPageState extends State<_ProviderEditorPage> {
 
   Future<void> _save() async {
     final state = context.read<AppState>();
+    final previous = widget.provider;
+    final decision = state.config.decision;
+    if (decision.providerId == previous.id &&
+        (_id.text.trim() != previous.id || _baseUrl.text.trim() != previous.baseUrl)) {
+      // Consent to one endpoint must never transfer to a different address.
+      state.config.decision = const DecisionConfig();
+    }
     _applyTo(widget.provider);
     await state.upsertProvider(widget.provider);
     if (mounted) Navigator.of(context).pop();

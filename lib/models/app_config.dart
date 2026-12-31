@@ -1,4 +1,5 @@
 import '../core/json_utils.dart';
+import 'decision_config.dart';
 import '../core/python_runtime.dart';
 import 'proxy_config.dart';
 import 'provider_config.dart';
@@ -121,6 +122,7 @@ class AppConfig {
   AppConfig({
     this.currentProviderId = '',
     this.currentModel = '',
+    this.decision = const DecisionConfig(),
     List<ProviderConfig>? providers,
     SessionParams? defaultParams,
     this.editorCommand = '',
@@ -168,6 +170,7 @@ class AppConfig {
 
   String currentProviderId;
   String currentModel;
+  DecisionConfig decision;
   List<ProviderConfig> providers;
   SessionParams defaultParams;
 
@@ -312,6 +315,7 @@ class AppConfig {
   Map<String, Object?> toJson() => <String, Object?>{
         'current_provider': currentProviderId,
         'current_model': currentModel,
+        'agent_decision': decision.toJson(),
         'providers': providers.map((p) => p.toJson()).toList(),
         'default_params': defaultParams.toJson(),
         'editor_command': editorCommand,
@@ -351,6 +355,7 @@ class AppConfig {
     final config = AppConfig(
       currentProviderId: asString(json['current_provider']) ?? '',
       currentModel: asString(json['current_model']) ?? '',
+      decision: DecisionConfig.fromJson(json['agent_decision']),
       providers: providers.isEmpty ? defaultProviders() : providers,
       defaultParams: SessionParams.fromJson(json['default_params']),
       editorCommand: asString(json['editor_command']) ?? '',

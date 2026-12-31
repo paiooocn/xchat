@@ -16,6 +16,11 @@ import 'package:xchat/ui/pages/home_page.dart';
 import 'helpers/test_theme.dart';
 
 Future<AppState> buildState() async {
+  // Integration tests use the packaged prompt catalog, just like main().
+  // Keep their explicit loopback HTTP policy; widget tests retain their mock.
+  final previousHttp = HttpOverrides.current;
+  TestWidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = previousHttp;
   SharedPreferences.setMockInitialValues(<String, Object>{});
   final tmp = Directory.systemTemp.createTempSync('xchat_sidebar_tab');
   final paths = await AppPaths.init(overrideRoot: tmp.path);
@@ -109,16 +114,44 @@ void main() {
     expect(find.text('全局会话'), findsNothing);
   });
 
-  testWidgets('侧栏固定底部设置和工作区切换', (tester) async {
+  testWidgets('会话侧栏底部显示更多菜单和工作区切换', (tester) async {
     final state = (await tester.runAsync(buildState))!;
     await pumpHome(tester, state);
 
     expect(find.text('新建会话'), findsOneWidget);
-    final settings = tester.getCenter(find.text('设置'));
-    expect(tester.getCenter(find.text('会话')).dx, greaterThan(settings.dx));
-    expect(tester.getCenter(find.text('笔记')).dy, closeTo(settings.dy, 2));
-    expect(settings.dy, greaterThan(tester.getCenter(find.text('项目')).dy));
+    expect(find.text('设置'), findsNothing);
+    final menu = find.byTooltip('更多');
+    expect(menu, findsOneWidget);
+    final more = tester.getCenter(menu);
+    expect(tester.getCenter(find.text('会话')).dx, greaterThan(more.dx));
+    expect(tester.getCenter(find.text('笔记')).dy, closeTo(more.dy, 2));
+    expect(more.dy, greaterThan(tester.getCenter(find.text('项目')).dy));
+
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(find.text('设置'), findsOneWidget);
   });
+
+  for (final mode in ['笔记', '智能体']) {
+    testWidgets('$mode 侧栏底部的更多菜单与会话位置一致', (tester) async {
+      final state = (await tester.runAsync(buildState))!;
+      await pumpHome(tester, state);
+      if (mode == '智能体') await tester.runAsync(() => state.agent.ready);
+
+      final menu = find.byTooltip('更多');
+      final position = tester.getCenter(menu);
+      await tester.tap(find.text(mode == '笔记' ? '笔记' : '会话'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(mode), findsWidgets);
+      expect(menu, findsOneWidget);
+      expect(tester.getCenter(menu), position);
+      expect(find.text('设置'), findsNothing);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      expect(find.text('设置'), findsOneWidget);
+    });
+  }
 
   testWidgets('新建会话位于刷新下方', (tester) async {
     final state = (await tester.runAsync(buildState))!;

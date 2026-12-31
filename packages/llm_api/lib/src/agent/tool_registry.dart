@@ -60,7 +60,28 @@ class FunctionTool extends LlmTool {
       'properties': <String, Object?>{},
       'additionalProperties': false,
     },
-  });
+  }) : _cancellableHandler = null;
+
+  /// A function that cooperatively honours the registry's per-call token.
+  FunctionTool.cancellable({
+    required this.name,
+    required this.description,
+    required FutureOr<Object?> Function(
+      Map<String, Object?> arguments,
+      CancelToken? cancel,
+    ) handler,
+    this.parameters = const <String, Object?>{
+      'type': 'object',
+      'properties': <String, Object?>{},
+      'additionalProperties': false,
+    },
+  }) : handler = ((arguments) => handler(arguments, null)),
+       _cancellableHandler = handler;
+
+  final FutureOr<Object?> Function(
+    Map<String, Object?> arguments,
+    CancelToken? cancel,
+  )? _cancellableHandler;
 
   @override
   final String name;
@@ -75,8 +96,11 @@ class FunctionTool extends LlmTool {
   final FutureOr<Object?> Function(Map<String, Object?> arguments) handler;
 
   @override
-  Future<Object?> call(Map<String, Object?> arguments, {CancelToken? cancel}) async =>
-      handler(arguments);
+  Future<Object?> call(Map<String, Object?> arguments, {CancelToken? cancel}) async {
+    cancel?.throwIfCancelled();
+    final cancellable = _cancellableHandler;
+    return cancellable == null ? handler(arguments) : cancellable(arguments, cancel);
+  }
 }
 
 /// Name → tool lookup used by `ChatSession`.
@@ -157,7 +181,9 @@ class ToolRegistry {
     }
 
     try {
-      final future = tool.call(arguments, cancel: cancel);
+      final invocation = CancelToken.link(cancel);
+      invocation.throwIfCancelled();
+      final future = tool.call(arguments, cancel: invocation);
       // Race the tool against cancellation so a long-running tool doesn't keep
       // the agent (and the UI "stop" button) blocked until it finishes.
       final pending = cancel == null
@@ -167,7 +193,12 @@ class ToolRegistry {
               cancel.whenCancelled.then<Object?>((_) =>
                   throw RequestCancelledException(cancel.reason?.toString())),
             ]);
-      final value = await pending.timeout(timeout);
+      final value = await pending.timeout(timeout, onTimeout: () {
+        // Timeout is not permission to execute later: pass the stop signal to
+        // the queued/cooperative handler without cancelling the whole turn.
+        invocation.cancel('tool timeout');
+        throw TimeoutException('tool timeout', timeout);
+      });
       return ToolResult.text(
         call.id,
         _truncate(ToolResult.encode(value), characterLimitFor(call.name)),

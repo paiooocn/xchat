@@ -1,7 +1,7 @@
 name: xchat
 description: "XChat - cross-platform LLM agent GUI (ReAct + XML sessions)."
 publish_to: 'none'
-version: 0.12.1+1
+version: 0.14.0+1
 license: MIT
 
 environment:
@@ -97,6 +97,11 @@ flutter:
   # Trimmed models.dev snapshot: offline fallback for the provider/model
   # wizard and one-click sync (see DESIGN.md §17).
   assets:
+    - assets/agent/prompts/manifest.json
+    - assets/agent/prompts/common/
+    - assets/agent/prompts/roles/
+    - assets/agent/prompts/workflows/
+    - assets/agent/prompts/decision/
     - assets/skills/
     - assets/models_dev/models_dev.json
     # Bundled page-extraction scripts (host → JS parser), loaded at startup and

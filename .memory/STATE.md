@@ -1,5 +1,22 @@
 # STATE — 进度交接
 
+## 2026-12-31 · v0.14.0 · 智能体与真实网页读取（源码版本）
+
+- 版号 `0.14.0+1`，与 `lib/core/app_version.dart` 同步。智能体设计与实现详见 `AGENT_DESIGN.md`、`AGENT_PROGRESS.md` 及 `docs/AGENT_DESIGN_ACCEPTANCE.md`。
+- 包括角色提示词/决策、能力依赖与证据闭环、会话树全貌、完成报告计时，以及真正的离屏 WebView 网页正文读取。使用与限制见 `docs/AGENT_OVERVIEW.md`、`docs/AGENT_CAPABILITY_PIPELINE.md`、`docs/WEBVIEW_FETCH.md`。
+- 本次仅整理并同步源码版本，不另行测试、打包或创建标签；历史验证结果保留在各验收文档，非本次发版重新运行。
+
+## 2026-12-31 · 智能体 · 能力补充兜底 S1（当时的未提交过程记录）
+
+- 智能体功能的进度与设计以 `AGENT_PROGRESS.md` / `AGENT_DESIGN.md` 为准（本索引此前未登记）。
+- 本轮：工作会话补能力统一为 `request_capabilities`（`lib/agent/workspace/task_manager.dart` 的 `TaskManager._run`），
+  千问只做复核不再做门禁、决策不可用直接放行；申请与 `set_phase` 不再扣 `usedCalls`；
+  `Planning.explainMissing` / `Planning.nearest`（`lib/agent/workspace/planning.dart`）解释未命中并给相近候选；
+  删除 `capability_grants.dart` 与 `AgentStore.grant`。
+- 测试：`test/agent_work_files_test.dart`、`test/agent_phase_decision_test.dart`（新增 2 例）；analyze 无问题。
+  bwrap 相关脚本断言在本沙箱无法执行（环境限制）。
+- 下一步：S2 `list_capabilities` + schema 去 enum；S3 `capability_gap` 事件、范围放开回路、首阶段决策并集。
+
 ## 2026-12-18 · v0.10.17 · Bing 搜索与 Edge 对照
 
 - `WebViewExtractor` 与 `BingSearch` 在独立 WebView 中提交 Bing 首页表单并逐页核对原词。

@@ -1,6 +1,8 @@
 ---
 name: deep-research
 description: 深度研究。需要多轮联网调研、比较方案或核实争议信息时，综合多个来源并给出可追溯的结论。
+required-tools: [web_search, webview_fetch]
+recommended-tools: [datetime, http_fetch]
 ---
 # 深度研究
 

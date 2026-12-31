@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:llm_api/llm_api.dart' show CancelToken;
 import 'package:webview_all/webview_all.dart';
 
 import 'bing_search.dart';
@@ -117,6 +118,7 @@ class WebViewExtractor {
   bool _unavailable = false;
   String _reason = '';
   Future<void> _lock = Future<void>.value();
+  bool Function(Uri?)? _searchNavigation;
 
   /// Hosts whose session was already warmed up this run (see [_primeSession]).
   final Set<String> _primed = <String>{};
@@ -126,62 +128,357 @@ class WebViewExtractor {
 
   String get unavailableReason => _reason;
 
-  /// Loads [url], waits for it to render, and evaluates [js] in the page.
-  ///
-  /// [js] is a self-executing function body; a script that `return`s a JSON
-  /// string can be decoded with [decodeResults]. [waitSelector] delays
-  /// evaluation until that CSS selector appears (for JS-rendered results).
+  /// Loads [url] in a fresh owned offscreen WebView, waits for the current
+  /// document to finish, then executes [js]. The time budget begins at the
+  /// call (including the serial queue and selector wait), not at page finish.
+  /// Search pagination uses its separate persistent session; reading a page
+  /// cannot reuse its DOM or login/cookie state on isolated-session platforms.
   Future<Object?> evaluate(
     Uri url,
     String js, {
     String waitSelector = '',
     Duration timeout = const Duration(seconds: 30),
-  }) =>
-      _serial(() => _evaluate(url, js, waitSelector: waitSelector, timeout: timeout));
+    bool Function(Uri?)? allowNavigation,
+    Future<void> Function(Uri)? verifyNavigation,
+    CancelToken? cancel,
+  }) {
+    final budget = _FetchBudget(timeout, cancel);
+    return budget.wait(
+      () => _serial(() async {
+        budget.check(); // Expired/cancelled queue items must never navigate.
+        return _evaluate(
+          url,
+          js,
+          waitSelector: waitSelector,
+          budget: budget,
+          allowNavigation: allowNavigation,
+          verifyNavigation: verifyNavigation,
+        );
+      }),
+    );
+  }
+
+  static bool _httpUri(Uri? uri) =>
+      uri != null &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty;
+
+  static Uri? _pageUri(String? value) {
+    final uri = value == null ? null : Uri.tryParse(value);
+    return _httpUri(uri) ? uri!.removeFragment() : null;
+  }
 
   Future<Object?> _evaluate(
     Uri url,
     String js, {
     required String waitSelector,
-    required Duration timeout,
+    required _FetchBudget budget,
+    bool Function(Uri?)? allowNavigation,
+    Future<void> Function(Uri)? verifyNavigation,
   }) async {
-    final session = await _ensure();
-    final controller = session.controller;
-    await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await _applyUserAgent(controller);
-
-    final loaded = Completer<void>();
-    await controller.setNavigationDelegate(NavigationDelegate(
-      onPageFinished: (_) {
-        if (!loaded.isCompleted) loaded.complete();
-      },
-    ));
-    await controller.loadRequest(url, headers: _requestHeaders);
-    try {
-      await loaded.future.timeout(timeout);
-    } on TimeoutException {
-      // A partial render is still worth attempting to parse.
-    }
-    await _patchFingerprint(controller);
-    // Check for a challenge page *before* waiting on a selector: otherwise a
-    // captcha wall would just time the selector wait out and hide the cause.
-    if (await _looksBlocked(controller)) {
-      throw WebViewBlockedException(url.toString());
-    }
-    if (waitSelector.trim().isNotEmpty) {
-      final found = await _waitFor(controller, waitSelector.trim(), timeout);
-      if (!found) {
-        throw StateError(
-            '等待选择器 "$waitSelector" 超时。页面诊断：${await _diagnose(controller)}');
+    bool permitted(Uri? uri) =>
+        _httpUri(uri) && (allowNavigation?.call(uri) ?? true);
+    Future<void> authorize(Uri? uri) async {
+      budget.check();
+      if (!permitted(uri)) {
+        throw StateError('网页导航超出允许的 HTTP(S) 范围');
+      }
+      if (verifyNavigation != null) {
+        await budget.wait(() => verifyNavigation(uri!));
       }
     }
-    if (await _looksBlocked(controller)) {
-      throw WebViewBlockedException(url.toString());
+
+    await authorize(url);
+    final platform = WebViewPlatform.instance;
+    if (platform == null || !platform.supportsOffscreenWebViews) {
+      throw UnsupportedError('当前平台不支持离屏 WebView');
     }
-    // Scripts are self-executing functions that `return` a JSON string, so a
-    // plain evaluation is what we want. `callAsyncJavaScript` wraps the body in
-    // another function, which discards the IIFE's return value (→ null).
-    return controller.runJavaScriptReturningResult(js);
+    final capabilities = await budget.wait(platform.getSessionCapabilities);
+    final WebViewSessionMode mode;
+    if (capabilities.supports(WebViewSessionMode.isolatedIncognito)) {
+      mode = WebViewSessionMode.isolatedIncognito;
+    } else if (capabilities.supports(WebViewSessionMode.incognito) &&
+        capabilities.incognitoSupport == WebViewIncognitoSupport.nativeStore) {
+      mode = WebViewSessionMode.incognito;
+    } else if (verifyNavigation != null) {
+      // A scoped background task must not silently use a user's cookie store.
+      throw UnsupportedError('当前平台无法创建独立的后台网页会话');
+    } else {
+      mode = WebViewSessionMode.shared;
+    }
+
+    final creating = OffscreenWebViewSession.fromPlatformCreationParams(
+      PlatformWebViewControllerCreationParams(sessionMode: mode),
+      onPermissionRequest: (request) {
+        unawaited(request.deny().catchError((Object _) {}));
+      },
+    );
+    final OffscreenWebViewSession session;
+    try {
+      session = await budget.wait(() => creating);
+    } catch (_) {
+      // If creation finishes after cancellation, release that late view too.
+      unawaited(creating.then<void>(_closeFetch, onError: (Object _) {}));
+      rethrow;
+    }
+
+    final controller = session.controller;
+    final loaded = Completer<void>();
+    var requested = false;
+    var closed = false;
+    var generation = 0;
+    Uri? startedUrl;
+    Uri? finishedUrl;
+    String? failure;
+    final httpErrors = <(Uri?, int)>[];
+
+    void fail(String message, {bool afterNativeDecision = false}) {
+      if (closed) return;
+      failure ??= message;
+      // Complete normally, then check the latched error. Native load-failed
+      // may also emit FINISHED, which must not erase a failure.
+      void wake() {
+        if (!loaded.isCompleted) loaded.complete();
+      }
+
+      // Return the deny decision to the native policy handler before teardown.
+      if (afterNativeDecision) {
+        Timer.run(wake);
+      } else {
+        wake();
+      }
+    }
+
+    void check() {
+      budget.check();
+      if (failure != null) throw StateError(failure!);
+    }
+
+    void checkHttp(Uri uri) {
+      for (final (failedUrl, status) in httpErrors) {
+        if (failedUrl == null || failedUrl == uri.removeFragment()) {
+          throw StateError('网页主文档 HTTP $status');
+        }
+      }
+    }
+
+    try {
+      await budget.wait(
+        () => controller.setJavaScriptMode(JavaScriptMode.unrestricted),
+      );
+      await budget.wait(
+        () => controller.setDownloadDelegate(
+          WebViewDownloadDelegate(
+            onDownloadRequest: (_) {
+              if (requested) {
+                fail('网页响应要求下载文件，网页读取工具不会保存文件', afterNativeDecision: true);
+              }
+              return const WebViewDownloadDecision.cancel();
+            },
+          ),
+        ),
+      );
+      await budget.wait(
+        () => controller.setNavigationDelegate(
+          NavigationDelegate(
+            onNavigationRequest: (request) async {
+              if (closed) return NavigationDecision.prevent;
+              try {
+                await authorize(Uri.tryParse(request.url));
+                if (closed || failure != null) {
+                  return NavigationDecision.prevent;
+                }
+                return NavigationDecision.navigate;
+              } catch (_) {
+                if (requested) {
+                  fail('网页导航或重定向超出允许范围、验证失败或已取消', afterNativeDecision: true);
+                }
+                return NavigationDecision.prevent;
+              }
+            },
+            onPageStarted: (value) {
+              if (closed || !requested) return;
+              final uri = _pageUri(value);
+              if (!permitted(uri)) {
+                fail('网页开始加载了未授权的地址');
+                return;
+              }
+              generation++;
+              startedUrl = uri;
+              finishedUrl = null;
+            },
+            onPageFinished: (value) {
+              if (closed || !requested || startedUrl == null) return;
+              final uri = _pageUri(value);
+              if (!permitted(uri)) {
+                fail('网页结束于未授权的地址');
+                return;
+              }
+              finishedUrl = uri;
+              if (!loaded.isCompleted) loaded.complete();
+            },
+            onWebResourceError: (error) {
+              if (closed || !requested || error.isForMainFrame == false) return;
+              final uri = _pageUri(error.url);
+              if (error.isForMainFrame == true ||
+                  uri == null ||
+                  uri == startedUrl ||
+                  uri == finishedUrl ||
+                  uri == url.removeFragment()) {
+                fail('网页加载失败（${error.errorCode}）：${error.description}');
+              }
+            },
+            onHttpError: (error) {
+              if (closed || !requested) return;
+              final response = error.response;
+              if (response == null || response.statusCode < 400) return;
+              httpErrors.add((
+                (response.uri ?? error.request?.uri)?.removeFragment(),
+                response.statusCode,
+              ));
+            },
+            onHttpAuthRequest: (request) {
+              request.onCancel();
+              if (requested) fail('网页需要 HTTP 身份验证，未提交任何凭据');
+            },
+            onSslAuthError: (request) {
+              unawaited(request.cancel().catchError((Object _) {}));
+              if (requested) fail('网页 TLS 证书验证失败');
+            },
+          ),
+        ),
+      );
+
+      // No fingerprint spoofing, challenge solving, or HTTP fallback. A normal
+      // real WebView should render the document using its native user agent.
+      requested = true;
+      await budget.wait(
+        () => controller.loadRequest(url, headers: _requestHeaders),
+      );
+      await budget.wait(() => loaded.future);
+      check();
+      final completed = finishedUrl;
+      if (completed == null || generation == 0) {
+        throw StateError('未收到本次网页成功加载事件');
+      }
+      checkHttp(completed);
+      final completedGeneration = generation;
+
+      Future<Uri> document() async {
+        check();
+        if (generation != completedGeneration || finishedUrl == null) {
+          throw StateError('网页在读取期间再次导航，请重试最终地址');
+        }
+        final raw = await budget.wait(
+          () => controller.runJavaScriptReturningResult(
+            'JSON.stringify({url:location.href, ready:document.readyState, body:!!document.body})',
+          ),
+        );
+        final data = decodeObject(raw);
+        final actual = _pageUri(data?['url'] as String?);
+        if (actual == null ||
+            data?['body'] != true ||
+            !{'interactive', 'complete'}.contains(data?['ready'])) {
+          throw StateError('当前文档尚未成功渲染');
+        }
+        // A SPA can change its path through history, but a different origin
+        // requires a successful new main-frame load, not a stale event.
+        if (actual.origin != completed.origin) {
+          throw StateError('网页实际文档与完成加载事件不一致');
+        }
+        await authorize(actual);
+        checkHttp(actual);
+        check();
+        if (generation != completedGeneration) {
+          throw StateError('网页在读取期间再次导航');
+        }
+        return actual;
+      }
+
+      final first = await document();
+      Future<void> ensureNotBlocked() async {
+        final raw = await budget.wait(
+          () => controller.runJavaScriptReturningResult('''
+(function () {
+  var wall = document.querySelector('#b_captcha,.sb_captcha,#challenge-form,form.challenge-form,.anomaly-modal');
+  return JSON.stringify({wall:!!wall,text:document.body.innerText.slice(0,1600)});
+})()'''),
+        );
+        final data = decodeObject(raw);
+        if (data == null) throw StateError('无法检查网页渲染状态');
+        if (data['wall'] == true ||
+            BrowserSession.looksBlocked('${data['text'] ?? ''}')) {
+          throw WebViewBlockedException(first.toString());
+        }
+      }
+
+      await ensureNotBlocked();
+      final selector = waitSelector.trim();
+      if (selector.isNotEmpty) {
+        final probe =
+            '''
+(function () {
+  try { return document.querySelector(${jsonEncode(selector)}) ? "yes" : "no"; }
+  catch (_) { return "invalid"; }
+})()''';
+        while (true) {
+          check();
+          if (generation != completedGeneration) {
+            throw StateError('等待元素时网页再次导航');
+          }
+          final raw = await budget.wait(
+            () => controller.runJavaScriptReturningResult(probe),
+          );
+          if ('$raw'.contains('invalid')) throw StateError('无效的 CSS 选择器');
+          if (probeFound(raw)) break;
+          await ensureNotBlocked();
+          try {
+            await budget.wait(
+              () => Future<void>.delayed(const Duration(milliseconds: 250)),
+            );
+          } on TimeoutException {
+            throw TimeoutException('等待网页选择器超时：$selector');
+          }
+        }
+      }
+      await ensureNotBlocked();
+      final before = await document();
+      final result = await budget.wait(
+        () => controller.runJavaScriptReturningResult(js),
+      );
+      final after = await document();
+      if (before != after) {
+        throw StateError('网页地址在提取期间改变，请重试');
+      }
+      check();
+      return result;
+    } finally {
+      closed = true;
+      await _closeFetch(session);
+    }
+  }
+
+  static Future<void> _closeFetch(OffscreenWebViewSession session) async {
+    try {
+      await session.close().timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // The owned controller is never reused, even if native cleanup fails.
+    }
+  }
+
+  /// A JS platform may return an object, JSON string, or an encoded string
+  /// containing JSON. Other shapes are not successful page metadata.
+  static Map<String, dynamic>? decodeObject(Object? raw) {
+    Object? value = raw;
+    for (var i = 0; i < 2 && value is String; i++) {
+      try {
+        value = jsonDecode(value);
+      } catch (_) {
+        return null;
+      }
+    }
+    return value is Map ? Map<String, dynamic>.from(value) : null;
   }
 
   /// Loads [url] and returns the rendered `outerHTML` of the document.
@@ -192,8 +489,9 @@ class WebViewExtractor {
     Uri url, {
     String waitSelector = '',
     Duration timeout = const Duration(seconds: 30),
-  }) =>
-      _serial(() => _captureHtml(url, waitSelector: waitSelector, timeout: timeout));
+  }) => _serial(
+    () => _captureHtml(url, waitSelector: waitSelector, timeout: timeout),
+  );
 
   Future<String> _captureHtml(
     Uri url, {
@@ -247,16 +545,23 @@ class WebViewExtractor {
     int maxPages = 1,
     bool verifyBingPages = false,
     Duration timeout = const Duration(seconds: 30),
-  }) =>
-      _serial(() => _evaluatePaged(
-            url,
-            js,
-            readySelector: readySelector,
-            nextSelector: nextSelector,
-            maxPages: maxPages,
-            verifyBingPages: verifyBingPages,
-            timeout: timeout,
-          ));
+    bool Function(Uri?)? allowNavigation,
+  }) => _serial(() async {
+    _searchNavigation = allowNavigation;
+    try {
+    return await _evaluatePaged(
+      url,
+      js,
+      readySelector: readySelector,
+      nextSelector: nextSelector,
+      maxPages: maxPages,
+      verifyBingPages: verifyBingPages,
+      timeout: timeout,
+    );
+    } finally {
+      _searchNavigation = null;
+    }
+  });
 
   Future<PagedExtraction> _evaluatePaged(
     Uri url,
@@ -319,14 +624,21 @@ class WebViewExtractor {
       if (readySelector.trim().isNotEmpty) {
         await _waitFor(controller, readySelector.trim(), timeout);
       }
-      if (bingQuery != null && !BingSearch.matches(await _currentHref(controller), bingQuery)) {
+      if (bingQuery != null &&
+          !BingSearch.matches(await _currentHref(controller), bingQuery)) {
         if (page == 0) throw StateError('Bing 返回的页面与本次查询不符');
         stalled = 'Bing 翻页后的查询词发生变化，已保留之前的结果';
         break;
       }
-      final items = decodeResults(await controller.runJavaScriptReturningResult(js));
-      if (bingQuery != null && verifyBingPages && !SearchFilter.matchesPage(bingQuery, items)) {
-        if (await _looksBlocked(controller)) throw WebViewBlockedException(url.toString());
+      final items = decodeResults(
+        await controller.runJavaScriptReturningResult(js),
+      );
+      if (bingQuery != null &&
+          verifyBingPages &&
+          !SearchFilter.matchesPage(bingQuery, items)) {
+        if (await _looksBlocked(controller)) {
+          throw WebViewBlockedException(url.toString());
+        }
         final reason = items.isEmpty ? 'Bing 未返回网页结果' : 'Bing 返回的整页结果与查询无关';
         if (page > 0) {
           stalled = reason;
@@ -341,7 +653,9 @@ class WebViewExtractor {
         retried = true;
         trace.add('$reason，原词重试');
         trace.add(await _openBing(controller, url, timeout));
-        if (await _looksBlocked(controller)) throw WebViewBlockedException(url.toString());
+        if (await _looksBlocked(controller)) {
+          throw WebViewBlockedException(url.toString());
+        }
         continue;
       }
       fetched++;
@@ -401,7 +715,9 @@ class WebViewExtractor {
       final nextHref = await _nextHref(controller, selector);
       var triggered = false;
       for (final candidate in order) {
-        if (!await _trigger(controller, candidate, selector, nextHref)) continue;
+        if (!await _trigger(controller, candidate, selector, nextHref)) {
+          continue;
+        }
         triggered = true;
         if (await _waitForChange(controller, js, before, hrefBefore)) {
           return _PagingAttempt(true, candidate, '');
@@ -431,7 +747,7 @@ class WebViewExtractor {
       false,
       '',
       '已导航到 $navigated，但结果集与上一页相同'
-      '（引擎忽略了分页参数，已重试 $_advanceRounds 轮）',
+          '（引擎忽略了分页参数，已重试 $_advanceRounds 轮）',
     );
   }
 
@@ -450,7 +766,10 @@ class WebViewExtractor {
       case 'loadRequest':
         if (!nextHref.startsWith('http')) return false;
         try {
-          await controller.loadRequest(Uri.parse(nextHref), headers: _requestHeaders);
+          await controller.loadRequest(
+            Uri.parse(nextHref),
+            headers: _requestHeaders,
+          );
           return true;
         } catch (_) {
           return false;
@@ -464,8 +783,12 @@ class WebViewExtractor {
   /// this href is *not* the URL a browser ends up on (its pager JS rewrites it
   /// with the search context and `FORM=PERE`), so fetching it as a fresh
   /// navigation returns page 1 again.
-  Future<String> _nextHref(WebViewController controller, String selector) async {
-    final js = '''
+  Future<String> _nextHref(
+    WebViewController controller,
+    String selector,
+  ) async {
+    final js =
+        '''
 (function () {
   var el = document.querySelector(${jsonEncode(selector)});
   if (!el) return '';
@@ -482,7 +805,8 @@ class WebViewExtractor {
   /// them. Returns whether the element existed.
   Future<bool> _click(WebViewController controller, String selector) async {
     if (selector.trim().isEmpty) return false;
-    final js = '''
+    final js =
+        '''
 (function () {
   var el = document.querySelector(${jsonEncode(selector)});
   if (!el) return 'no';
@@ -505,7 +829,10 @@ class WebViewExtractor {
   /// the JS-set context cookies like Bing's `SRCHHPGUSR`).
   Future<bool> _assign(WebViewController controller, String href) async {
     try {
-      final result = await _eval(controller, 'location.assign(${jsonEncode(href)}), "ok"');
+      final result = await _eval(
+        controller,
+        'location.assign(${jsonEncode(href)}), "ok"',
+      );
       return result.contains('ok');
     } catch (_) {
       return false;
@@ -566,23 +893,39 @@ class WebViewExtractor {
 
   /// Let Bing's own form choose the market, form fields and referrer. Do
   /// not overwrite the browser's session cookies or navigator properties.
-  Future<String> _openBing(WebViewController controller, Uri url, Duration timeout) async {
+  Future<String> _openBing(
+    WebViewController controller,
+    Uri url,
+    Duration timeout,
+  ) async {
     final query = url.queryParameters['q']!;
     await _applyUserAgent(controller, native: true);
     final home = Uri.parse(url.origin);
     await _loadAndWait(controller, home, timeout);
-    if (await _looksBlocked(controller)) throw WebViewBlockedException(home.toString());
+    if (await _looksBlocked(controller)) {
+      throw WebViewBlockedException(home.toString());
+    }
 
-    final filled = await _eval(controller, BingSearch.formScript(query, submit: false));
+    final filled = await _eval(
+      controller,
+      BingSearch.formScript(query, submit: false),
+    );
     if (probeFound(filled)) {
       // Let the homepage's input handlers update their search context.
       await Future<void>.delayed(const Duration(milliseconds: 650));
       await _navigateAndWait(controller, timeout, () async {
-        final sent = await _eval(controller, BingSearch.formScript(query, submit: true));
+        final sent = await _eval(
+          controller,
+          BingSearch.formScript(query, submit: true),
+        );
         return probeFound(sent);
       });
-      if (BingSearch.matches(await _currentHref(controller), query)) return 'Bing 首页表单';
-      if (await _looksBlocked(controller)) throw WebViewBlockedException(url.toString());
+      if (BingSearch.matches(await _currentHref(controller), query)) {
+        return 'Bing 首页表单';
+      }
+      if (await _looksBlocked(controller)) {
+        throw WebViewBlockedException(url.toString());
+      }
     }
     // A different homepage layout may lack the form. Keep the configured
     // search URL and original query in that case.
@@ -590,11 +933,14 @@ class WebViewExtractor {
     return 'Bing 搜索 URL';
   }
 
-  Future<void> _loadAndWait(WebViewController controller, Uri url, Duration timeout) =>
-      _navigateAndWait(controller, timeout, () async {
-        await controller.loadRequest(url, headers: _requestHeaders);
-        return true;
-      });
+  Future<void> _loadAndWait(
+    WebViewController controller,
+    Uri url,
+    Duration timeout,
+  ) => _navigateAndWait(controller, timeout, () async {
+    await controller.loadRequest(url, headers: _requestHeaders);
+    return true;
+  });
 
   /// Register the delegate before either a form submission or a URL load.
   Future<void> _navigateAndWait(
@@ -603,20 +949,34 @@ class WebViewExtractor {
     Future<bool> Function() navigate,
   ) async {
     final loaded = Completer<void>();
-    await controller.setNavigationDelegate(NavigationDelegate(
-      onPageFinished: (_) {
-        if (!loaded.isCompleted) loaded.complete();
-      },
-    ));
+    final policy = _searchNavigation;
+    var blocked = false;
+    await controller.setNavigationDelegate(
+      NavigationDelegate(
+        onNavigationRequest: policy == null ? null : (request) {
+          if (policy(Uri.tryParse(request.url))) return NavigationDecision.navigate;
+          blocked = true;
+          if (!loaded.isCompleted) loaded.complete();
+          return NavigationDecision.prevent;
+        },
+        onPageFinished: (_) {
+          if (!loaded.isCompleted) loaded.complete();
+        },
+      ),
+    );
     if (!await navigate()) return;
     try {
       await loaded.future.timeout(timeout);
     } on TimeoutException {
       // A partial render is still worth parsing.
     }
+    if (blocked) throw StateError('搜索重定向超出公开 HTTP(S) 范围');
   }
 
-  Future<void> _applyUserAgent(WebViewController controller, {bool native = false}) async {
+  Future<void> _applyUserAgent(
+    WebViewController controller, {
+    bool native = false,
+  }) async {
     try {
       await controller.setUserAgent(native ? null : _ua);
     } catch (_) {
@@ -633,7 +993,8 @@ class WebViewExtractor {
     await _eval(controller, _fingerprintPatchJs());
   }
 
-  static String _fingerprintPatchJs() => '''
+  static String _fingerprintPatchJs() =>
+      '''
 (function () {
   try {
     var ua = ${jsonEncode(_ua)};
@@ -727,8 +1088,8 @@ class WebViewExtractor {
       _session = session;
       return session;
     } catch (error) {
-      _unavailable = true;
-      _reason = '当前平台不支持离屏 WebView：$error';
+      _unavailable = error is UnsupportedError;
+      _reason = '创建离屏 WebView 失败：$error';
       throw StateError(_reason);
     }
   }
@@ -743,10 +1104,13 @@ class WebViewExtractor {
     // surface JS numbers as doubles, so `1` arrives as `1.0` and never
     // compares equal to "1" — which made the wait always time out even when
     // the selector was present.
-    final probe = 'document.querySelector(${jsonEncode(selector)}) ? "yes" : "no"';
+    final probe =
+        'document.querySelector(${jsonEncode(selector)}) ? "yes" : "no"';
     while (DateTime.now().isBefore(deadline)) {
       try {
-        if (probeFound(await controller.runJavaScriptReturningResult(probe))) return true;
+        if (probeFound(await controller.runJavaScriptReturningResult(probe))) {
+          return true;
+        }
       } catch (_) {
         // Keep polling until the deadline.
       }
@@ -759,8 +1123,8 @@ class WebViewExtractor {
   ///
   /// Accepts `yes` / `"yes"` / `true`; anything else (including `1`) is false.
   static bool probeFound(Object? raw) {
-    final text = '$raw'.toLowerCase();
-    return text.contains('yes') || text.contains('true');
+    final text = '$raw'.trim().toLowerCase();
+    return const {'yes', '"yes"', 'true', '"true"'}.contains(text);
   }
 
   Future<bool> _looksBlocked(WebViewController controller) async {
@@ -771,32 +1135,6 @@ class WebViewExtractor {
       return BrowserSession.looksBlocked('$text');
     } catch (_) {
       return false;
-    }
-  }
-
-  /// Collects page facts to explain why a selector never appeared: the final
-  /// URL, title, visible text, and the class names of the first `<li>` elements
-  /// so a stale result selector can be corrected from the output alone.
-  Future<String> _diagnose(WebViewController controller) async {
-    const probe = '''
-(function () {
-  var lis = [];
-  var nodes = document.querySelectorAll('li');
-  for (var i = 0; i < nodes.length && lis.length < 20; i++) {
-    var c = (typeof nodes[i].className === 'string' ? nodes[i].className : '').trim();
-    if (c) lis.push(c.split(/\\s+/).slice(0, 3).join('.'));
-  }
-  return JSON.stringify({
-    url: location.href,
-    title: document.title,
-    text: (document.body ? document.body.innerText.slice(0, 200) : ''),
-    liClasses: lis
-  });
-})()''';
-    try {
-      return '${await controller.runJavaScriptReturningResult(probe)}';
-    } catch (error) {
-      return '诊断失败：$error';
     }
   }
 
@@ -840,4 +1178,42 @@ class _PagingAttempt {
 
   /// Why paging stopped (empty when [ok]).
   final String reason;
+}
+
+
+/// Single monotonic timeout across queue, native setup, navigation and JS.
+class _FetchBudget {
+  _FetchBudget(this.timeout, this.cancel) : watch = Stopwatch()..start();
+  final Duration timeout;
+  final CancelToken? cancel;
+  final Stopwatch watch;
+
+  Duration get remaining => timeout - watch.elapsed;
+
+  void check() {
+    cancel?.throwIfCancelled();
+    if (remaining <= Duration.zero) {
+      throw TimeoutException('网页加载/读取超时', timeout);
+    }
+  }
+
+  Future<T> wait<T>(Future<T> Function() operation) async {
+    check();
+    final future = operation();
+    final pending = cancel == null
+        ? future
+        : Future.any<T>([
+            future,
+            cancel!.whenCancelled.then<T>((_) {
+              cancel!.throwIfCancelled();
+              throw StateError('已取消');
+            }),
+          ]);
+    final value = await pending.timeout(
+      remaining > Duration.zero ? remaining : Duration.zero,
+      onTimeout: () => throw TimeoutException('网页加载/读取超时', timeout),
+    );
+    check();
+    return value;
+  }
 }

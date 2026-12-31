@@ -113,12 +113,31 @@ extension CheckedCatalog on SkillStore {
       try {
         final result = await audit(id);
         result.requireSafe();
-        if (result.files.keys.any(
-          (path) =>
-              path.startsWith('scripts/') &&
-              (path.endsWith('.js') || path.endsWith('.py')),
-        )) {
-          catalog.scripted.add(id);
+        final paths =
+            result.files.keys
+                .where(
+                  (path) =>
+                      path.startsWith('scripts/') &&
+                      (path.endsWith('.js') || path.endsWith('.py')),
+                )
+                .toList()
+              ..sort();
+        if (paths.isNotEmpty) catalog.scripted.add(id);
+        // Keep helpers in the audited package for imports, but avoid offering
+        // CommonJS libraries as standalone entry points.
+        paths.removeWhere((path) {
+          final code = result.files[path]!;
+          return path.endsWith('.js') &&
+              !result.files['SKILL.md']!.contains(path) &&
+              RegExp(
+                r'^\s*(?:module\.exports|exports\.)',
+                multiLine: true,
+              ).hasMatch(code) &&
+              !code.startsWith('#!') &&
+              !code.contains('require.main');
+        });
+        if (paths.isNotEmpty) {
+          catalog.scriptPaths[id] = paths;
         }
         catalog.entries[id] = SkillDefinition.parse(
           result.files['SKILL.md']!,

@@ -27,6 +27,8 @@ import '../llm/session_compressor.dart';
 import '../llm/session_namer.dart';
 import '../models/agent_mode.dart';
 import '../models/app_config.dart';
+import '../models/decision_config.dart';
+import '../agent/workspace/decision_usage.dart';
 import '../models/archive_group.dart';
 import '../models/external_doc.dart';
 import '../models/expertise.dart';
@@ -42,6 +44,8 @@ import '../models/session_params.dart';
 import '../models/session_template.dart';
 import '../models/task_item.dart';
 import '../session/session_controller.dart';
+import '../data/agent_store.dart';
+import 'agent_conversation.dart';
 import 'approval_center.dart';
 
 /// Top-level application state: config, session list, templates, projects.
@@ -113,6 +117,7 @@ class AppState extends ChangeNotifier {
   late final ExpertiseRepository expertiseRepository;
 
   AppConfig config = AppConfig();
+  late final decisionUsage = DecisionUsage(paths.root);
   List<Session> sessions = <Session>[];
   List<Session> archivedSessions = <Session>[];
   List<SessionTemplate> templates = <SessionTemplate>[];
@@ -167,12 +172,17 @@ class AppState extends ChangeNotifier {
   /// Ids of sessions whose agent turn is running right now.
   Set<String> get runningSessionIds => Set<String>.unmodifiable(_runningSessionIds);
 
+  AgentConversation? _agent;
+  AgentConversation? get initializedAgent => _agent;
+  AgentConversation get agent => _agent ??= AgentConversation(this);
+
   /// Global tool-approval queue: collects pending approvals from every session
   /// so the approval window works no matter which session is visible.
   late final ApprovalCenter approvalCenter = ApprovalCenter();
 
   @override
   void dispose() {
+    _agent?.dispose();
     approvalCenter.dispose();
     super.dispose();
   }
@@ -1495,7 +1505,9 @@ class AppState extends ChangeNotifier {
       approvalCenter.dropForSession(meta.id);
     }
     if (project != null) {
-      await _recycleSandbox(project.sandbox);
+      await AgentStore.recycleIfUnlinked(
+        paths, project.sandbox, () => _recycleSandbox(project.sandbox),
+      );
     }
     await projectRepository.delete(id);
     await refreshProjects();
@@ -1596,6 +1608,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> removeProvider(String id) async {
+    if (config.decision.providerId == id) config.decision = const DecisionConfig();
     config.providers.removeWhere((p) => p.id == id);
     if (config.currentProviderId == id) {
       config.currentProviderId = config.providers.isEmpty ? '' : config.providers.first.id;

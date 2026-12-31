@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'storage_migration.dart';
+import 'ids.dart';
 
 /// Resolves and creates the on-disk layout under the data root.
 ///
@@ -26,8 +27,9 @@ import 'storage_migration.dart';
 class AppPaths {
   AppPaths._(this._root);
 
-  String _root;
+  final String _root;
   String get root => _root;
+  late final String installationId;
 
   static const _rootKey = 'xchat_root';
   static AppPaths? _instance;
@@ -61,6 +63,12 @@ class AppPaths {
       if (stored != null && stored.isNotEmpty) p.normalize(stored),
     ]);
     paths ??= await _defaultPaths();
+    var installation = prefs.getString('xchat_installation_id');
+    if (installation == null) {
+      installation = newId();
+      await prefs.setString('xchat_installation_id', installation);
+    }
+    paths.installationId = installation;
     _instance = paths;
     if (override == null || override.isEmpty) {
       await paths._migrateLegacy(hasStored);
@@ -68,7 +76,9 @@ class AppPaths {
     return paths;
   }
 
-  /// Switches the data root. An empty input restores the platform default.
+  /// Stage the next process's root. Existing repositories/controllers keep an
+  /// immutable root until shutdown, so queued work and writes never migrate
+  /// mid-operation. An empty input restores the platform default on restart.
   ///
   /// The directory is created and write-probed *before* the choice is persisted,
   /// so a failed switch can never be stored and poison the next startup.
@@ -87,16 +97,11 @@ class AppPaths {
     } else {
       await prefs.setString(_rootKey, paths.root);
     }
-    // Mutate the shared instance in place: repositories keep their reference.
-    final current = _instance;
-    if (current == null) {
-      _instance = paths;
-    } else {
-      current._root = paths.root;
-    }
   }
 
   String get skillsDir => p.join(root, 'skills');
+  String get agentWorkspacesDir => p.join(root, 'workspaces');
+  String get agentsDir => p.join(root, 'agents');
   String get sessionsDir => p.join(root, 'sessions');
   String get templatesDir => p.join(root, 'templates');
   String get logsDir => p.join(root, 'logs');

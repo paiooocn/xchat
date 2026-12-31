@@ -13,6 +13,7 @@ import '../../models/search_engine_config.dart';
 import '../../models/session_params.dart';
 import '../../state/app_state.dart';
 import 'shared_folder_settings.dart';
+import 'agent_prompts_page.dart';
 import 'compress_prompts_page.dart';
 import 'font_test_page.dart';
 import 'templates_page.dart';
@@ -170,9 +171,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       }
                       return;
                     }
-                    if (context.mounted) setState(() {});
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('已保存。请在当前任务结束后重启 XChat 切换目录；本次运行仍使用原目录。')),
+                      );
+                    }
                   },
-                  child: const Text('应用新目录'),
+                  child: const Text('保存目录（重启生效）'),
                 ),
                 OutlinedButton(
                   onPressed: () => openInEditor(AppPaths.instance.configFile, config.editorCommand),
@@ -209,6 +214,18 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: const Text('一键补齐全部项目'),
               ),
             ],
+          ),
+          _section('智能体'),
+          ListTile(
+            leading: const Icon(Icons.tune),
+            title: const Text('系统提示词'),
+            subtitle: const Text('配置智能体角色、预览模拟请求和管理版本'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => AgentPromptsPage.forRoot(state.paths.root),
+              ),
+            ),
           ),
           _section('压缩会话'),
           Row(

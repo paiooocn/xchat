@@ -5,41 +5,72 @@
 #
 # 生成方式: dart run tool/gen_memory_index.dart
 meta:
-  generated_at: "2026-12-18 17:29"
-  git_sha: "78f8ab4"
+  generated_at: "2026-12-31 10:11"
+  git_sha: "14dbaff"
   generator: "tool/gen_memory_index.dart"
   module_count: 15
-  file_count: 174
-  line_count: 58744
+  file_count: 211
+  line_count: 68755
 
 modules:
   - id: "agent"
     path: "lib/agent"
-    lines: 2591
-    deps: ["core", "data", "llm", "models", "pkg.llm_api"]
+    lines: 5370
+    deps: ["agent.tools", "app", "core", "data", "data.xml", "llm", "models", "pkg.llm_api", "session", "state"]
     files:
       - path: "lib/agent/agent_engine.dart"
-        lines: 707
+        lines: 754
         symbols: ["AgentEngine"]
       - path: "lib/agent/agent_events.dart"
         lines: 102
         symbols: ["AgentEvent", "AgentRoundStarted", "AgentReasoningDelta", "AgentContentDelta", "AgentToolCallStarted", "AgentToolCallArgumentsDelta", "AgentToolResult", "AgentAssistantCompleted", "AgentContinueDecision", "AgentUsageUpdated", "AgentError", "AgentFinished", "AgentStopped"]
       - path: "lib/agent/mcp/extension_hub.dart"
-        lines: 1259
+        lines: 1270
         doc: "扩展应用的运行时：**连接管理 + 把扩展工具注册成 Agent 工具**。"
         symbols: ["ExtensionCallRecord", "ExtensionLive", "ExtensionToolBundle", "ExtensionSyncResult", "ExtensionHub"]
       - path: "lib/agent/mcp/extension_script_runner.dart"
-        lines: 158
+        lines: 159
         doc: "扩展应用脚本化接口的**执行器**（本期只有 Python 3）。"
         symbols: ["ExtensionScriptRun"]
       - path: "lib/agent/mcp/mcp_client.dart"
-        lines: 365
+        lines: 371
         doc: "MCP 会话：对 [`mcp_dart`](https://pub.dev/packages/mcp_dart) 的一层薄封装。"
         symbols: ["McpSession", "McpContent", "McpToolOutcome", "McpException", "flattenToolText", "toolInputSchema"]
+      - path: "lib/agent/workspace/context_manager.dart"
+        lines: 179
+        symbols: ["ContextManager"]
+      - path: "lib/agent/workspace/decision_provider.dart"
+        lines: 104
+        doc: "Candidate IDs and short summaries only. Never pass Session or credentials."
+        symbols: ["DecisionInput", "Decision", "DecisionProvider", "LocalDecision"]
+      - path: "lib/agent/workspace/decision_usage.dart"
+        lines: 52
+        symbols: ["DecisionUsage"]
+      - path: "lib/agent/workspace/planning.dart"
+        lines: 231
+        symbols: ["Planning"]
+      - path: "lib/agent/workspace/qianwen_decision.dart"
+        lines: 265
+        symbols: ["DecisionFailure", "QianwenDecision"]
+      - path: "lib/agent/workspace/resources.dart"
+        lines: 43
+        symbols: ["WorkspaceResources"]
+      - path: "lib/agent/workspace/routing.dart"
+        lines: 174
+        symbols: ["AgentRouter"]
+      - path: "lib/agent/workspace/task_manager.dart"
+        lines: 1142
+        symbols: ["TaskManager"]
+      - path: "lib/agent/workspace/work_files.dart"
+        lines: 440
+        symbols: ["WorkFiles"]
+      - path: "lib/agent/workspace/work_script.dart"
+        lines: 84
+        symbols: ["WorkScript"]
   - id: "agent.tools"
     path: "lib/agent/tools"
-    lines: 3797
-    deps: ["core", "models", "pkg.llm_api"]
+    lines: 3837
+    deps: ["core", "data", "models", "pkg.llm_api"]
     files:
       - path: "lib/agent/tools/bing_search.dart"
         lines: 67
@@ -48,10 +79,10 @@ modules:
         lines: 264
         symbols: ["BrowserPage", "BrowserSession"]
       - path: "lib/agent/tools/builtin_tools.dart"
-        lines: 1229
+        lines: 1258
         symbols: ["BuiltinTools", "WebSearchOutcome"]
       - path: "lib/agent/tools/file_ops.dart"
-        lines: 536
+        lines: 547
         symbols: ["batchReport", "sandboxLabel", "globToRegExp", "GitIgnoreFilter"]
       - path: "lib/agent/tools/image_attach.dart"
         lines: 140
@@ -74,20 +105,38 @@ modules:
         symbols: ["WebViewTools", "htmlProbeScript", "textProbeScript"]
   - id: "app"
     path: "lib"
-    lines: 975
-    deps: ["core", "data", "models", "state"]
+    lines: 1982
+    deps: ["core", "data", "models", "pkg.llm_api", "state"]
     files:
       - path: "lib/app.dart"
-        lines: 56
+        lines: 80
         symbols: ["XChatApp"]
       - path: "lib/main.dart"
-        lines: 84
+        lines: 109
+      - path: "lib/skills/skill_install.dart"
+        lines: 97
+        symbols: ["skillRepository", "downloadSkills", "InstallCandidate"]
+      - path: "lib/skills/skill_runtime.dart"
+        lines: 50
+        symbols: ["skillNote"]
+      - path: "lib/skills/skill_script.dart"
+        lines: 253
+        symbols: ["SkillScriptTool"]
+      - path: "lib/skills/skill_security.dart"
+        lines: 152
+        symbols: ["SkillAudit", "SkillSecurity", "CheckedCatalog"]
+      - path: "lib/skills/skill_store.dart"
+        lines: 245
+        symbols: ["SkillSource", "SkillMetadata", "SkillDefinition", "SkillCatalog", "SkillStore"]
+      - path: "lib/skills/skill_zip.dart"
+        lines: 161
+        symbols: ["SkillZip"]
       - path: "lib/sync/sync_service.dart"
         lines: 835
         symbols: ["SyncPairTarget", "SyncFailure", "SyncService"]
   - id: "core"
     path: "lib/core"
-    lines: 1776
+    lines: 2318
     deps: ["models", "pkg.llm_api"]
     files:
       - path: "lib/core/app_activity.dart"
@@ -97,7 +146,7 @@ modules:
         lines: 33
         doc: "应用显示名的**唯一来源**。"
       - path: "lib/core/app_paths.dart"
-        lines: 394
+        lines: 304
         symbols: ["AppPaths"]
       - path: "lib/core/app_version.dart"
         lines: 14
@@ -116,6 +165,9 @@ modules:
         lines: 290
         doc: "The project memory index (`.memory/`) — protocol text and skeleton."
         symbols: ["memoryProtocolBlock", "memoryPointerLine", "memorySkeletonTemplates"]
+      - path: "lib/core/node_runtime.dart"
+        lines: 206
+        symbols: ["NodeRuntime"]
       - path: "lib/core/prompt_utils.dart"
         lines: 78
         doc: "Prompt assembly helpers shared by the session-creation flow."
@@ -124,22 +176,36 @@ modules:
         lines: 262
         symbols: ["PythonPackage", "PythonPackageStore"]
       - path: "lib/core/python_runtime.dart"
-        lines: 403
+        lines: 404
         symbols: ["PythonOrigin", "pipIndexName", "PythonRuntime", "ensurePythonCommandShims", "pythonInterpreterWarning", "PythonRuntimeLocator"]
+      - path: "lib/core/shared_folder.dart"
+        lines: 392
+        symbols: ["SharedFolder"]
+      - path: "lib/core/storage_migration.dart"
+        lines: 33
+        symbols: ["relocateXml"]
       - path: "lib/core/window_prefs.dart"
         lines: 34
         symbols: ["applyWindowSize"]
   - id: "data"
     path: "lib/data"
-    lines: 2622
-    deps: ["core", "data.xml", "models"]
+    lines: 4130
+    deps: ["agent", "core", "data.xml", "models"]
     files:
+      - path: "lib/data/agent_store.dart"
+        lines: 1112
+        symbols: ["AgentStore"]
       - path: "lib/data/atomic_file.dart"
         lines: 26
         symbols: ["writeAtomic"]
       - path: "lib/data/attachment_intake.dart"
-        lines: 157
+        lines: 88
         symbols: ["AttachmentIntake"]
+      - path: "lib/data/attachment_migration.dart"
+        lines: 230
+        symbols: ["openAndRepairSession"]
+      - path: "lib/data/attachment_store.dart"
+        lines: 114
       - path: "lib/data/config_repository.dart"
         lines: 38
         symbols: ["ConfigRepository"]
@@ -171,6 +237,9 @@ modules:
       - path: "lib/data/orphan_repository.dart"
         lines: 194
         symbols: ["OrphanRepository"]
+      - path: "lib/data/project_files.dart"
+        lines: 96
+        symbols: ["ProjectFiles"]
       - path: "lib/data/project_repository.dart"
         lines: 57
         symbols: ["ProjectRepository"]
@@ -178,8 +247,8 @@ modules:
         lines: 246
         symbols: ["SandboxScan", "SandboxTextPreview", "SandboxRepository"]
       - path: "lib/data/session_repository.dart"
-        lines: 93
-        symbols: ["SessionRepository"]
+        lines: 118
+        symbols: ["SessionRepository", "SessionPersistence", "SandboxValidator"]
       - path: "lib/data/sync_repository.dart"
         lines: 259
         symbols: ["SyncRepository"]
@@ -188,7 +257,7 @@ modules:
         symbols: ["TemplateRepository"]
   - id: "data.xml"
     path: "lib/data/xml"
-    lines: 1013
+    lines: 1058
     deps: ["core", "models"]
     files:
       - path: "lib/data/xml/cdata.dart"
@@ -202,10 +271,10 @@ modules:
         lines: 109
         symbols: ["ProjectXml"]
       - path: "lib/data/xml/session_xml.dart"
-        lines: 395
+        lines: 431
         symbols: ["SessionXml"]
       - path: "lib/data/xml/template_xml.dart"
-        lines: 105
+        lines: 114
         symbols: ["TemplateXml"]
       - path: "lib/data/xml/xml_writer.dart"
         lines: 70
@@ -213,7 +282,7 @@ modules:
         symbols: ["XmlOut"]
   - id: "llm"
     path: "lib/llm"
-    lines: 1094
+    lines: 1103
     deps: ["core", "models", "pkg.llm_api"]
     files:
       - path: "lib/llm/extension_script_assistant.dart"
@@ -226,10 +295,10 @@ modules:
         lines: 379
         symbols: ["NoteAiMode", "NoteAiTarget", "NoteAiAction", "NoteContext", "isProviderConfigured", "cleanNoteAiResult"]
       - path: "lib/llm/outbound_adapter.dart"
-        lines: 279
+        lines: 277
         symbols: ["resolveEchoMode"]
       - path: "lib/llm/prompt_assistant.dart"
-        lines: 122
+        lines: 133
       - path: "lib/llm/session_compressor.dart"
         lines: 93
         symbols: ["buildTranscript"]
@@ -237,22 +306,29 @@ modules:
         lines: 77
   - id: "models"
     path: "lib/models"
-    lines: 8822
+    lines: 8963
     deps: ["core"]
     files:
       - path: "lib/models/agent_mode.dart"
         lines: 49
         doc: "Session execution mode controlling when tool calls require approval."
         symbols: ["AgentMode", "requiresApproval"]
+      - path: "lib/models/agent_workspace.dart"
+        lines: 55
+        doc: "Read-only views of a committed workspace snapshot."
+        symbols: ["AgentJson", "AgentRole", "WorkStatus", "AgentRecord", "WorkProject", "WorkTask", "AgentSessionLink"]
       - path: "lib/models/app_config.dart"
-        lines: 657
+        lines: 658
         symbols: ["clampShellBaseLevel", "ContinueMode", "AppConfig"]
       - path: "lib/models/archive_group.dart"
         lines: 141
         symbols: ["ArchiveBadge", "ArchiveProjectGroup"]
       - path: "lib/models/catalog_index.dart"
-        lines: 365
+        lines: 372
         symbols: ["SessionIndexEntry", "ProjectIndexEntry", "CatalogIndex"]
+      - path: "lib/models/decision_config.dart"
+        lines: 54
+        symbols: ["DecisionConfig"]
       - path: "lib/models/expertise.dart"
         lines: 161
         doc: "系统提示词的两种配置方式（会话模板）。"
@@ -291,7 +367,7 @@ modules:
         lines: 37
         symbols: ["MemoryStatus"]
       - path: "lib/models/message_attachment.dart"
-        lines: 189
+        lines: 177
         symbols: ["AttachmentKind", "MessageAttachment"]
       - path: "lib/models/models_dev.dart"
         lines: 518
@@ -321,7 +397,7 @@ modules:
         lines: 178
         symbols: ["SearchEngineConfig"]
       - path: "lib/models/session.dart"
-        lines: 413
+        lines: 441
         symbols: ["SessionKind", "Session"]
       - path: "lib/models/session_message.dart"
         lines: 233
@@ -330,7 +406,7 @@ modules:
         lines: 129
         symbols: ["ThinkingSwitch", "SessionParams"]
       - path: "lib/models/session_template.dart"
-        lines: 113
+        lines: 121
         symbols: ["SessionTemplate"]
       - path: "lib/models/shell_exec.dart"
         lines: 239
@@ -472,31 +548,43 @@ modules:
         symbols: ["TransportRequest", "TransportResponse", "HttpTransport"]
   - id: "session"
     path: "lib/session"
-    lines: 679
-    deps: ["agent", "core", "data", "models"]
+    lines: 695
+    deps: ["agent", "core", "data", "models", "pkg.llm_api"]
     files:
       - path: "lib/session/session_controller.dart"
-        lines: 574
+        lines: 590
         symbols: ["SessionController"]
       - path: "lib/session/session_ops.dart"
         lines: 105
         symbols: ["SessionOps"]
   - id: "state"
     path: "lib/state"
-    lines: 1691
+    lines: 1990
     deps: ["agent", "agent.tools", "core", "data", "llm", "models", "pkg.llm_api", "session"]
     files:
+      - path: "lib/state/agent_conversation.dart"
+        lines: 262
+        symbols: ["AgentConversation"]
       - path: "lib/state/app_state.dart"
-        lines: 1588
+        lines: 1618
         symbols: ["AppState"]
       - path: "lib/state/approval_center.dart"
-        lines: 103
-        symbols: ["ApprovalRequest", "ApprovalCenter"]
+        lines: 110
+        symbols: ["ApprovalScope", "ApprovalRequest", "ApprovalCenter"]
   - id: "ui.pages"
     path: "lib/ui/pages"
-    lines: 17884
+    lines: 20621
     deps: ["agent", "agent.tools", "app", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.theme", "ui.widgets", "util"]
     files:
+      - path: "lib/ui/pages/agent_panel.dart"
+        lines: 208
+        symbols: ["AgentPanel"]
+      - path: "lib/ui/pages/agent_records.dart"
+        lines: 198
+        symbols: ["showAgentRecords"]
+      - path: "lib/ui/pages/agent_thread.dart"
+        lines: 493
+        symbols: ["AgentThread"]
       - path: "lib/ui/pages/archive_page.dart"
         lines: 262
         symbols: ["ArchivePage"]
@@ -513,8 +601,11 @@ modules:
         lines: 219
         symbols: ["showFontTestDialog", "FontTestPanel"]
       - path: "lib/ui/pages/home_page.dart"
-        lines: 4561
+        lines: 5070
         symbols: ["HomePage", "SessionChatPanel"]
+      - path: "lib/ui/pages/node_runtime_page.dart"
+        lines: 143
+        symbols: ["NodeRuntimePage"]
       - path: "lib/ui/pages/notes_panel.dart"
         lines: 1174
         symbols: ["NotesPanel"]
@@ -524,26 +615,38 @@ modules:
       - path: "lib/ui/pages/pip_packages_page.dart"
         lines: 428
         symbols: ["PipPackagesPage"]
+      - path: "lib/ui/pages/private_projects_page.dart"
+        lines: 121
+        symbols: ["PrivateProjectsPage"]
       - path: "lib/ui/pages/providers_page.dart"
-        lines: 1022
+        lines: 1045
         symbols: ["ProvidersPage"]
       - path: "lib/ui/pages/search_page.dart"
         lines: 394
         symbols: ["SearchPage"]
       - path: "lib/ui/pages/session_wizard_page.dart"
-        lines: 853
+        lines: 888
         symbols: ["SessionWizardPage"]
       - path: "lib/ui/pages/settings_page.dart"
-        lines: 761
+        lines: 753
         symbols: ["SettingsPage", "PathsSection"]
+      - path: "lib/ui/pages/shared_folder_settings.dart"
+        lines: 152
+        symbols: ["SharedFolderSettings"]
+      - path: "lib/ui/pages/skill_install_page.dart"
+        lines: 273
+        symbols: ["SkillInstallPage"]
+      - path: "lib/ui/pages/skills_page.dart"
+        lines: 560
+        symbols: ["SkillPickerTile", "SkillsPage"]
       - path: "lib/ui/pages/sync_page.dart"
         lines: 823
         symbols: ["SyncPage"]
       - path: "lib/ui/pages/template_wizard_page.dart"
-        lines: 621
+        lines: 630
         symbols: ["TemplateWizardPage"]
       - path: "lib/ui/pages/templates_page.dart"
-        lines: 438
+        lines: 459
         symbols: ["TemplatesPage"]
       - path: "lib/ui/pages/tools_page.dart"
         lines: 838
@@ -553,7 +656,7 @@ modules:
         symbols: ["XmlEditorPage"]
   - id: "ui.theme"
     path: "lib/ui/theme"
-    lines: 223
+    lines: 227
     deps: []
     files:
       - path: "lib/ui/theme/app_fonts.dart"
@@ -561,12 +664,12 @@ modules:
         doc: "Central font configuration."
         symbols: ["AppFonts"]
       - path: "lib/ui/theme/app_theme.dart"
-        lines: 205
+        lines: 209
         symbols: ["AppTheme"]
   - id: "ui.widgets"
     path: "lib/ui/widgets"
-    lines: 9650
-    deps: ["agent", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.pages", "ui.theme", "util"]
+    lines: 10534
+    deps: ["agent", "app", "core", "data", "llm", "models", "pkg.llm_api", "session", "state", "ui.pages", "ui.theme", "util"]
     files:
       - path: "lib/ui/widgets/brand_mark.dart"
         lines: 100
@@ -574,30 +677,33 @@ modules:
       - path: "lib/ui/widgets/confirm_dialog.dart"
         lines: 92
         symbols: ["confirmDelete"]
+      - path: "lib/ui/widgets/decision_settings.dart"
+        lines: 290
+        symbols: ["DecisionSettings"]
       - path: "lib/ui/widgets/file_drop_zone.dart"
-        lines: 111
+        lines: 110
         symbols: ["FileDropZone"]
       - path: "lib/ui/widgets/file_preview_stage.dart"
         lines: 629
         symbols: ["fileKindIcon", "formatSandboxModified", "FilePreviewStage", "ImagePreview", "MediaPreview", "StageTone"]
       - path: "lib/ui/widgets/input_area.dart"
-        lines: 617
+        lines: 645
         symbols: ["InputArea", "InputAreaState", "ToolbarPill"]
       - path: "lib/ui/widgets/markdown_view.dart"
-        lines: 230
+        lines: 248
         symbols: ["markdownView"]
       - path: "lib/ui/widgets/math_support.dart"
         lines: 321
         doc: "Math (KaTeX/TeX) support for the markdown renderer."
         symbols: ["normalizeTex"]
       - path: "lib/ui/widgets/message_bubble.dart"
-        lines: 331
-        symbols: ["MessageBubble"]
+        lines: 424
+        symbols: ["MessageBubble", "chatRows", "ExecutionSummary"]
       - path: "lib/ui/widgets/model_picker.dart"
         lines: 158
         symbols: ["ProviderPicker", "ModelPicker"]
       - path: "lib/ui/widgets/note_ai_panel.dart"
-        lines: 534
+        lines: 537
         symbols: ["NoteAiMessage", "NoteAiPanel"]
       - path: "lib/ui/widgets/note_diff_dialog.dart"
         lines: 299
@@ -613,6 +719,9 @@ modules:
       - path: "lib/ui/widgets/project_dialog.dart"
         lines: 234
         symbols: ["ProjectDialogResult", "ProjectDialog"]
+      - path: "lib/ui/widgets/project_markdown.dart"
+        lines: 190
+        symbols: ["AppendMarkdownButton", "PromptMenu"]
       - path: "lib/ui/widgets/reasoning_toggles.dart"
         lines: 122
         symbols: ["ReasoningToggles"]
@@ -624,11 +733,14 @@ modules:
         lines: 2101
         symbols: ["FilesViewMode", "SessionFilesView"]
       - path: "lib/ui/widgets/session_info_dialog.dart"
-        lines: 264
+        lines: 269
         symbols: ["SessionInfoDialog"]
       - path: "lib/ui/widgets/shell_escalation_dialog.dart"
         lines: 74
         symbols: ["confirmShellEscalation"]
+      - path: "lib/ui/widgets/skill_suggestions.dart"
+        lines: 244
+        symbols: ["SkillSuggestions"]
       - path: "lib/ui/widgets/system_prompt_config.dart"
         lines: 282
         symbols: ["SystemPromptConfig", "ExpertiseBadges", "ExpertiseBadge"]
@@ -636,13 +748,13 @@ modules:
         lines: 44
         symbols: ["TagFilterChip"]
       - path: "lib/ui/widgets/task_session_view.dart"
-        lines: 858
+        lines: 860
         symbols: ["TaskListView", "TaskChatHeader", "showTaskImportDialog", "AutoRunOptions"]
       - path: "lib/ui/widgets/thinking_block.dart"
         lines: 74
         symbols: ["ThinkingBlock"]
       - path: "lib/ui/widgets/tool_call_block.dart"
-        lines: 165
+        lines: 177
         symbols: ["ToolCallBlock", "ToolResultBlock"]
       - path: "lib/ui/widgets/usage_badge.dart"
         lines: 128
@@ -661,14 +773,83 @@ modules:
         symbols: ["DiffLineType", "DiffLine", "diffLines"]
 
 tests:
+  - path: "test/agent_context_test.dart"
+    lines: 119
+    cases: 2
+  - path: "test/agent_conversation_test.dart"
+    lines: 62
+    cases: 2
+  - path: "test/agent_coordinator_test.dart"
+    lines: 222
+    cases: 3
+  - path: "test/agent_decision_settings_test.dart"
+    lines: 76
+    cases: 3
+  - path: "test/agent_decision_test.dart"
+    lines: 60
+    cases: 1
+  - path: "test/agent_directory_test.dart"
+    lines: 51
+    cases: 2
   - path: "test/agent_image_attach_test.dart"
     lines: 220
     cases: 11
+  - path: "test/agent_inventory_test.dart"
+    lines: 175
+    cases: 1
+  - path: "test/agent_live_stage_test.dart"
+    lines: 288
+    cases: 1
+  - path: "test/agent_memory_test.dart"
+    lines: 38
+    cases: 1
+  - path: "test/agent_panel_test.dart"
+    lines: 124
+    cases: 2
+  - path: "test/agent_parallel_test.dart"
+    lines: 102
+    cases: 3
+  - path: "test/agent_phase_decision_test.dart"
+    lines: 475
+    cases: 3
+  - path: "test/agent_phases_test.dart"
+    lines: 260
+    cases: 2
+  - path: "test/agent_project_tools_test.dart"
+    lines: 210
+    cases: 2
+  - path: "test/agent_qianwen_routing_test.dart"
+    lines: 180
+    cases: 2
+  - path: "test/agent_qianwen_test.dart"
+    lines: 108
+    cases: 4
+  - path: "test/agent_report_reference_test.dart"
+    lines: 71
+    cases: 1
+  - path: "test/agent_routing_test.dart"
+    lines: 87
+    cases: 2
+  - path: "test/agent_scheduling_test.dart"
+    lines: 120
+    cases: 3
+  - path: "test/agent_store_test.dart"
+    lines: 139
+    cases: 4
+  - path: "test/agent_task_test.dart"
+    lines: 127
+    cases: 3
+  - path: "test/agent_work_files_test.dart"
+    lines: 289
+    cases: 4
   - path: "test/app_brand_test.dart"
     lines: 74
     cases: 5
   - path: "test/app_version_test.dart"
     lines: 29
+    cases: 1
+  - path: "test/append_markdown_test.dart"
+    lines: 47
     cases: 1
   - path: "test/archive_group_test.dart"
     lines: 213
@@ -676,12 +857,27 @@ tests:
   - path: "test/archive_page_test.dart"
     lines: 238
     cases: 8
+  - path: "test/attachment_import_test.dart"
+    lines: 163
+    cases: 3
+  - path: "test/attachment_migration_test.dart"
+    lines: 158
+    cases: 5
   - path: "test/brand_icon_test.dart"
     lines: 48
     cases: 1
+  - path: "test/builtin_skills_test.dart"
+    lines: 61
+    cases: 2
+  - path: "test/chat_rows_test.dart"
+    lines: 26
+    cases: 2
   - path: "test/compress_test.dart"
     lines: 113
     cases: 7
+  - path: "test/desktop_sidebar_test.dart"
+    lines: 58
+    cases: 1
   - path: "test/expertise_manage_test.dart"
     lines: 208
     cases: 3
@@ -710,14 +906,14 @@ tests:
     lines: 283
     cases: 26
   - path: "test/file_ops_test.dart"
-    lines: 188
-    cases: 17
+    lines: 251
+    cases: 21
   - path: "test/helpers/test_theme.dart"
     lines: 30
     cases: 0
   - path: "test/home_flow_test.dart"
-    lines: 142
-    cases: 2
+    lines: 169
+    cases: 3
   - path: "test/home_quick_config_test.dart"
     lines: 215
     cases: 5
@@ -749,8 +945,8 @@ tests:
     lines: 94
     cases: 9
   - path: "test/message_attachment_test.dart"
-    lines: 94
-    cases: 5
+    lines: 118
+    cases: 6
   - path: "test/mobile_home_test.dart"
     lines: 125
     cases: 3
@@ -760,6 +956,9 @@ tests:
   - path: "test/models_dev_test.dart"
     lines: 210
     cases: 10
+  - path: "test/node_runtime_test.dart"
+    lines: 70
+    cases: 3
   - path: "test/note_ai_test.dart"
     lines: 339
     cases: 13
@@ -775,6 +974,9 @@ tests:
   - path: "test/note_storage_test.dart"
     lines: 299
     cases: 15
+  - path: "test/private_projects_page_test.dart"
+    lines: 56
+    cases: 1
   - path: "test/project_archive_cascade_test.dart"
     lines: 110
     cases: 4
@@ -809,8 +1011,8 @@ tests:
     lines: 261
     cases: 18
   - path: "test/sandbox_resolution_test.dart"
-    lines: 185
-    cases: 14
+    lines: 206
+    cases: 15
   - path: "test/search_engine_config_test.dart"
     lines: 92
     cases: 7
@@ -838,6 +1040,9 @@ tests:
   - path: "test/session_xml_test.dart"
     lines: 135
     cases: 4
+  - path: "test/shared_folder_test.dart"
+    lines: 213
+    cases: 6
   - path: "test/shell_escalation_dialog_test.dart"
     lines: 100
     cases: 6
@@ -847,30 +1052,45 @@ tests:
   - path: "test/shell_policy_test.dart"
     lines: 173
     cases: 17
-  - path: "test/sidebar_batch_archive_test.dart"
-    lines: 183
-    cases: 3
+  - path: "test/sidebar_archive_test.dart"
+    lines: 271
+    cases: 6
   - path: "test/sidebar_filter_test.dart"
     lines: 180
     cases: 16
   - path: "test/sidebar_search_test.dart"
-    lines: 304
+    lines: 331
     cases: 11
   - path: "test/sidebar_tab_test.dart"
-    lines: 138
+    lines: 201
+    cases: 9
+  - path: "test/skill_install_test.dart"
+    lines: 47
+    cases: 2
+  - path: "test/skill_security_test.dart"
+    lines: 203
+    cases: 7
+  - path: "test/skill_v2_test.dart"
+    lines: 172
+    cases: 4
+  - path: "test/skill_wiring_test.dart"
+    lines: 143
+    cases: 1
+  - path: "test/skills_test.dart"
+    lines: 254
     cases: 6
   - path: "test/task_auto_run_test.dart"
     lines: 224
     cases: 9
   - path: "test/task_premark_test.dart"
-    lines: 217
-    cases: 14
+    lines: 248
+    cases: 15
   - path: "test/task_session_flow_test.dart"
     lines: 180
     cases: 3
   - path: "test/task_session_test.dart"
-    lines: 330
-    cases: 26
+    lines: 344
+    cases: 27
   - path: "test/template_default_test.dart"
     lines: 58
     cases: 2
@@ -878,11 +1098,14 @@ tests:
     lines: 236
     cases: 5
   - path: "test/template_max_tokens_test.dart"
-    lines: 124
-    cases: 4
+    lines: 153
+    cases: 5
   - path: "test/tool_batch_test.dart"
     lines: 248
     cases: 19
   - path: "test/usage_badge_test.dart"
     lines: 203
     cases: 14
+  - path: "test/work_plan_fixture.dart"
+    lines: 34
+    cases: 0

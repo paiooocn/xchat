@@ -5,6 +5,8 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
+import 'skill_dependencies.dart';
+
 enum SkillSource { user, builtIn, project }
 
 class SkillMetadata {
@@ -13,11 +15,13 @@ class SkillMetadata {
     this.description,
     this.fields, {
     this.source = SkillSource.user,
+    this.toolDependencies = const SkillToolDependencies.empty(),
   });
   final String name;
   final String description;
   final YamlMap fields;
   final SkillSource source;
+  final SkillToolDependencies toolDependencies;
 }
 
 class SkillDefinition {
@@ -51,7 +55,13 @@ class SkillDefinition {
     final body = lines.skip(end + 1).join('\n').trim();
     if (body.isEmpty) throw const FormatException('技能正文不能为空');
     return SkillDefinition(
-      SkillMetadata(name, description.trim(), fields, source: source),
+      SkillMetadata(
+        name,
+        description.trim(),
+        fields,
+        source: source,
+        toolDependencies: SkillToolDependencies.parse(fields, body),
+      ),
       body,
     );
   }
@@ -59,6 +69,7 @@ class SkillDefinition {
 
 class SkillCatalog {
   final scripted = <String>{};
+  final scriptPaths = <String, List<String>>{};
   final entries = <String, SkillMetadata>{};
   final errors = <String, String>{};
 }
